@@ -1,0 +1,118 @@
+# ─── Python ───────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ─── Virtual environments ─────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# ─── Environment variables / secrets ──────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# ─── Jupyter / notebooks ──────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ─── Data ─────────────────────────────────────────────────
+# Сырые данные и артефакты не должны попадать в git
+data/
+datasets/
+*.csv
+*.parquet
+*.feather
+*.pkl
+*.pickle
+*.joblib
+*.npy
+*.npz
+*.h5
+*.hdf5
+*.db
+*.sqlite
+*.sqlite3
+
+# Исключение: если хотите версионировать маленькие фикстуры для тестов
+# !tests/fixtures/*.csv
+
+# ─── ML artifacts ─────────────────────────────────────────
+mlruns/
+mlartifacts/
+mlflow.db
+models/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.bin
+
+# ─── Redis / Qdrant / RabbitMQ local dumps ────────────────
+dump.rdb
+appendonly.aof
+qdrant_storage/
+rabbitmq_data/
+*.rdb
+
+# ─── Logs ─────────────────────────────────────────────────
+logs/
+*.log
+*.log.*
+
+# ─── Testing / coverage ───────────────────────────────────
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+
+# ─── Linters / type checkers ──────────────────────────────
+.mypy_cache/
+.dmypy.json
+.ruff_cache/
+.flake8
+
+# ─── IDE / editors ────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+
+# ─── OS ───────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── Docker (если будете собирать локально) ───────────────
+# docker-compose.override.yml
+# .docker/

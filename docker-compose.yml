@@ -1,19 +1,17 @@
-# docker-compose.yml — корень проекта
-#
+# docker-compose.yml
+
 # Запуск:            docker compose up -d
-# Остановка:         docker compose down            (данные БД и артефакты сохраняются)
-# Полный сброс:      docker compose down -v         (удалит data-тома БД)
-#
-# Образы уже собраны локально:
-#   event_collector:1.0
-#   recommendation_service:1.0
-#   regular_pipeline:1.0
-#
-# Все порты и креды читаются из .env (или используются дефолты).
+# Остановка:         docker compose down
+
+# Подразумевается, что образы уже доступны на хосте:
+#   event_collector:x_version
+#   recommendation_service:y_version
+#   regular_pipeline:z_version
 
 services:
   # ═══════════════════════════════════════════════════════
-  # Инфраструктура — каждая БД в своей bridge-сети
+  # Инфраструктура — каждая БД в своей bridge-сети,
+  # данные на хосте в ./projectHost/data/<service>/
   # ═══════════════════════════════════════════════════════
 
   postgres:
@@ -25,7 +23,7 @@ services:
       POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
       POSTGRES_DB: ${PG_DATABASE:-recsys}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./projectHost/data/postgres:/var/lib/postgresql/data
     ports:
       - "${PG_PORT:-5432}:5432"
     networks:
@@ -48,7 +46,7 @@ services:
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
-      - redis_data:/data
+      - ./projectHost/data/redis:/data
     ports:
       - "${REDIS_PORT:-6379}:6379"
     networks:
@@ -70,7 +68,7 @@ services:
     container_name: recsys_qdrant
     restart: unless-stopped
     volumes:
-      - qdrant_data:/qdrant/storage
+      - ./projectHost/data/qdrant:/qdrant/storage
     ports:
       - "${QDRANT_PORT:-6333}:6333"
       - "${QDRANT_GRPC_PORT:-6334}:6334"
@@ -96,7 +94,7 @@ services:
       RABBITMQ_DEFAULT_USER: ${BROKER_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-guest}
     volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
+      - ./projectHost/data/rabbitmq:/var/lib/rabbitmq
     ports:
       - "${BROKER_PORT:-5672}:5672"
       - "${BROKER_MGMT_PORT:-15672}:15672"
@@ -115,7 +113,7 @@ services:
         max-file: "3"
 
   # ═══════════════════════════════════════════════════════
-  # Сервисы приложения (образы собраны заранее)
+  # Сервисы приложения
   # ═══════════════════════════════════════════════════════
 
   event_collector:
@@ -135,7 +133,7 @@ services:
     ports:
       - "${EVENT_PORT:-5000}:${EVENT_PORT:-5000}"
     volumes:
-      - ./logs:/projectDocker/logs
+      - ./projectHost/logs:/projectDocker/logs
     command: >
       bash -c "set -o pipefail;
                exec python -m event_collector.main
@@ -183,7 +181,7 @@ services:
     ports:
       - "${RECS_PORT:-5001}:${RECS_PORT:-5001}"
     volumes:
-      - ./logs:/projectDocker/logs
+      - ./projectHost/logs:/projectDocker/logs
     command: >
       bash -c "set -o pipefail;
                exec python -m recomendation_service.main
@@ -212,11 +210,9 @@ services:
       BROKER_PORT: 5672
       BROKER_USER: ${BROKER_USER:-guest}
       BROKER_PASSWORD: ${BROKER_PASSWORD:-guest}
-      # MLflow → примонтированная хост-папка /projectDocker/mlflow
       MLFLOW_TRACKING_URI: sqlite:////projectDocker/mlflow/mlflow.db
       MLFLOW_ARTIFACT_ROOT: /projectDocker/mlflow/artifacts
       MLFLOW_USER: ${MLFLOW_USER:-default}
-      # Optuna → примонтированная хост-папка /projectDocker/optuna
       OPTUNA_STORAGE: sqlite:////projectDocker/optuna/optuna.db
     depends_on:
       postgres:
@@ -233,9 +229,9 @@ services:
       - recsys_qdrant
       - recsys_rabbitmq
     volumes:
-      - ./mlflow:/projectDocker/mlflow
-      - ./optuna:/projectDocker/optuna
-      - ./logs:/projectDocker/logs
+      - ./projectHost/mlflow:/projectDocker/mlflow
+      - ./projectHost/optuna:/projectDocker/optuna
+      - ./projectHost/logs:/projectDocker/logs
     command: >
       bash -c "set -o pipefail;
                exec python -m regular_pipeline.main
@@ -247,24 +243,7 @@ services:
         max-file: "3"
 
 # ═══════════════════════════════════════════════════════
-# Volumes — персистентные данные БД
-# ═══════════════════════════════════════════════════════
-
-volumes:
-  postgres_data:
-  redis_data:
-  qdrant_data:
-  rabbitmq_data:
-
-# ═══════════════════════════════════════════════════════
 # Networks — изоляция БД друг от друга
-#
-#   recsys_pg       : postgres + recommendation_service + regular_pipeline
-#   recsys_redis    : redis    + recommendation_service + regular_pipeline
-#   recsys_qdrant   : qdrant   + recommendation_service + regular_pipeline
-#   recsys_rabbitmq : rabbitmq + event_collector + recommendation_service + regular_pipeline
-#
-# Ни одна БД не состоит в одной сети с другой БД.
 # ═══════════════════════════════════════════════════════
 
 networks:

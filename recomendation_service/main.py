@@ -1,15 +1,29 @@
-# recomendation_service/main.py
-import logging
-from contextlib import contextmanager
-import psycopg2
-from fastapi import FastAPI
-import uvicorn
-from redis import Redis
-from qdrant_client import QdrantClient
+# recommendation_service/main.py
 
-from .config import app_config, redis_config, qdrant_config, postgre_config
+import logging
+from contextlib import asynccontextmanager
+
+import psycopg2
+import uvicorn
+from fastapi import FastAPI
+from qdrant_client import QdrantClient
+from qdrant_client.models import Distance, VectorParams
+from redis import Redis
+
+from .config import (
+    EMBEDDING_DIM,
+    PG_DATABASE,
+    PG_PASSWORD,
+    PG_USER,
+    QDRANT_ITEMS_COLLECTION,
+    QDRANT_USERS_COLLECTION,
+    app_config,
+    postgre_config,
+    qdrant_config,
+    redis_config,
+)
 from .errors import DatabaseConnectionError
-from .api import items, recommendations
+from .api import health, items, recommendations
 
 logging.basicConfig(
     level=logging.INFO,
@@ -18,13 +32,69 @@ logging.basicConfig(
 
 LOGGER = logging.getLogger(__name__)
 
-@contextmanager
-def lifespan(app: FastAPI):
+
+def _ensure_collection(client: QdrantClient, name: str) -> None:
+    if not client.collection_exists(name):
+        client.create_collection(
+            collection_name=name,
+            vectors_config=VectorParams(size=EMBEDDING_DIM, distance=Distance.COSINE),
+        )
+        LOGGER.info(f"Created Qdrant collection '{name}'")
+
+
+def _init_pg():
+    try:
+        conn = psycopg2.connect(
+            host=postgre_config.host,
+            port=postgre_config.port,
+            user=PG_USER,
+            password=PG_PASSWORD,
+            dbname=PG_DATABASE,
+        )
+    except Exception as e:
+        raise DatabaseConnectionError(
+            "PostgreSQL connection failed",
+            host=postgre_config.host,
+            port=postgre_config.port,
+            details=str(e),
+        ) from e
+    return conn
+
+
+def _ensure_pg_tables(conn) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS items (
+                item_id TEXT PRIMARY KEY,
+                genres TEXT[] DEFAULT '{}',
+                created_at TIMESTAMPTZ DEFAULT now()
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interactions (
+                id BIGSERIAL PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                action TEXT NOT NULL,
+                ts TIMESTAMPTZ DEFAULT now(),
+                UNIQUE (user_id, item_id, action)
+            );
+            """
+        )
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_interactions_user ON interactions(user_id);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_interactions_item ON interactions(item_id);")
+    conn.commit()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     LOGGER.info("Recommendation service is starting...")
-    
-    LOGGER.info("[1] Connecting to PostgreSQL...")
-    
-    LOGGER.info("[2] Connecting to Redis...")
+
+    # [1] Redis
+    LOGGER.info(f"[1] Connecting to Redis at {redis_config.host}:{redis_config.port}...")
     redis_db = Redis(
         host=redis_config.host,
         port=redis_config.port,
@@ -36,36 +106,67 @@ def lifespan(app: FastAPI):
     except Exception as e:
         redis_db.close()
         raise DatabaseConnectionError(
-            message="Проблема подключения к Redis",
+            "Проблема подключения к Redis",
             host=redis_config.host,
             port=redis_config.port,
             details=str(e),
         ) from e
-
     app.state.redis_db = redis_db
-    
-    LOGGER.info("[3] Connecting to Qdrant...")
+    LOGGER.info("Redis connected")
+
+    # [2] Qdrant
+    LOGGER.info(f"[2] Connecting to Qdrant at {qdrant_config.host}:{qdrant_config.port}...")
     qdrant_db = QdrantClient(
-        host = qdrant_config.host,
-        port = qdrant_config.port
+        host=qdrant_config.host,
+        port=qdrant_config.port,
     )
-    
-    qdrant_db.ping()
-    
-    yield  
-    
-    redis_db.close()
-    qdrant_db.close()
-    
+    try:
+        qdrant_db.get_collections()
+    except Exception as e:
+        raise DatabaseConnectionError(
+            "Проблема подключения к Qdrant",
+            host=qdrant_config.host,
+            port=qdrant_config.port,
+            details=str(e),
+        ) from e
+    app.state.qdrant_db = qdrant_db
+    LOGGER.info("Qdrant connected")
+
+    _ensure_collection(qdrant_db, QDRANT_ITEMS_COLLECTION)
+    _ensure_collection(qdrant_db, QDRANT_USERS_COLLECTION)
+
+    # [3] PostgreSQL
+    LOGGER.info(f"[3] Connecting to PostgreSQL at {postgre_config.host}:{postgre_config.port}...")
+    pg_conn = _init_pg()
+    _ensure_pg_tables(pg_conn)
+    app.state.pg_conn = pg_conn
+    LOGGER.info("PostgreSQL connected")
+
+    yield
+
+    LOGGER.info("Recommendation service is stopping...")
+    try:
+        redis_db.close()
+    except Exception:
+        pass
+    try:
+        qdrant_db.close()
+    except Exception:
+        pass
+    try:
+        pg_conn.close()
+    except Exception:
+        pass
 
 
 rec_app: FastAPI = FastAPI(lifespan=lifespan)
+rec_app.include_router(health.ROUTER)
 rec_app.include_router(items.ROUTER)
 rec_app.include_router(recommendations.ROUTER)
 
 if __name__ == "__main__":
     uvicorn.run(
-        app = rec_app,
-        host = app_config.host,
-        port = app_config.port
-)
+        app=rec_app,
+        host=app_config.host,
+        port=app_config.port,
+    )

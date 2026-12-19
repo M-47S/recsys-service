@@ -81,12 +81,13 @@ INFRA_IMAGES=(
     "redis:7-alpine"
     "qdrant/qdrant:v1.12.4"
     "rabbitmq:3.13-management-alpine"
+    "ghcr.io/mlflow/mlflow:v2.9.2"
 )
 
 APP_IMAGES=(
     "m47s/event_collector:1.0"
     "m47s/recommendation_service:1.0"
-    "m47s/regular_pipeline:1.1"
+    "m47s/regular_pipeline:1.2"
 )
 
 info ""
@@ -125,7 +126,7 @@ for img in "${APP_IMAGES[@]}"; do
                 m47s/recommendation_service:1.0)
                     error "    build: cd recomendation_service && docker build -t ${img} . && cd .."
                     ;;
-                m47s/regular_pipeline:1.1)
+                m47s/regular_pipeline:1.2)
                     error "    build: cd regular_pipeline && docker build -t ${img} . && cd .."
                     ;;
             esac

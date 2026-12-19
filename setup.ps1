@@ -77,13 +77,14 @@ try {
         'postgres:16-alpine',
         'redis:7-alpine',
         'qdrant/qdrant:v1.12.4',
-        'rabbitmq:3.13-management-alpine'
+        'rabbitmq:3.13-management-alpine',
+        'ghcr.io/mlflow/mlflow:v2.9.2'
     )
 
     $appImages = @(
         @{ Name = 'm47s/event_collector:1.0';        Build = 'cd event_collector; docker build -t m47s/event_collector:1.0 .; cd ..' },
         @{ Name = 'm47s/recommendation_service:1.0'; Build = 'cd recomendation_service; docker build -t m47s/recommendation_service:1.0 .; cd ..' },
-        @{ Name = 'm47s/regular_pipeline:1.1';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.1 .; cd ..' }
+        @{ Name = 'm47s/regular_pipeline:1.2';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.2 .; cd ..' }
     )
 
     Log-Info ""

@@ -31,7 +31,7 @@ ENV/
 # ─── Environment variables / secrets ──────────────────────
 .env
 .env.*
-!.env.example
+!.env.template
 *.pem
 *.key
 
@@ -114,7 +114,3 @@ Thumbs.db
 desktop.ini
 
 template/
-
-# ─── Docker (если будете собирать локально) ───────────────
-# docker-compose.override.yml
-# .docker/

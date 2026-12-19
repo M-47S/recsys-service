@@ -1,33 +1,36 @@
+# event_collector/producer.py
+
 from pika import BlockingConnection, ConnectionParameters
+from pika.channel import Channel
 from .config import broker_config
 
-connection = BlockingConnection(
-    ConnectionParameters(
-        host = broker_config.host,
-        port = broker_config.port
-    )
-)
-
-CHANNEL = connection.channel()
 EXCHANGE_NAME = "RecSys"
 BIND_KEY = "interacts"
+QUEUE_NAME = "RecSys.interacts"
 
-# Объяляем маршрутизатор
-CHANNEL.exchange_declare(
-    exchange = EXCHANGE_NAME,
-    exchange_type = "direct",
-    durable = True 
-)
 
-# Объявляем очередь
-CHANNEL.queue_declare(
-    queue = "RecSys.interacts",
-    durable = False
-)
+def create_channel() -> Channel:
+    """Создаёт канал RabbitMQ"""
+    connection = BlockingConnection(
+        ConnectionParameters(
+            host=broker_config.host,
+            port=broker_config.port,
+        )
+    )
+    channel = connection.channel()
 
-# Привязываем очередь 'RecSys.interacts' к маршрутизатору 'RecSys' по ключу 'interacts'
-CHANNEL.queue_bind(
-    exchange = EXCHANGE_NAME,
-    queue = "RecSys.interacts",
-    routing_key = BIND_KEY
-)
+    channel.exchange_declare(
+        exchange=EXCHANGE_NAME,
+        exchange_type="direct",
+        durable=True,
+    )
+    channel.queue_declare(
+        queue=QUEUE_NAME,
+        durable=True,
+    )
+    channel.queue_bind(
+        exchange=EXCHANGE_NAME,
+        queue=QUEUE_NAME,
+        routing_key=BIND_KEY,
+    )
+    return channel

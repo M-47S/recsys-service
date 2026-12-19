@@ -1,12 +1,14 @@
 # event_collector/main.py
 
-from contextlib import contextmanager
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 import uvicorn
-import logging
 
-from .producer import CHANNEL, EXCHANGE_NAME, BIND_KEY
 from .config import app_config
+from .producer import create_channel, EXCHANGE_NAME, BIND_KEY
+from .interact import ROUTER as interact_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -15,20 +17,37 @@ logging.basicConfig(
 
 LOGGER = logging.getLogger(__name__)
 
-@contextmanager
-def lifespan(app: FastAPI):
-    
-    app.state.broker = CHANNEL
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    LOGGER.info("Event collector is starting...")
+    channel = create_channel()
+    app.state.broker = channel
     app.state.exchange = EXCHANGE_NAME
-    app.state.queue = BIND_KEY
-    
+    app.state.routing_key = BIND_KEY
+    LOGGER.info(f"Connected to RabbitMQ, exchange={EXCHANGE_NAME}, routing_key={BIND_KEY}")
     yield
+    LOGGER.info("Event collector is stopping...")
+    try:
+        if channel.connection.is_open:
+            channel.connection.close()
+    except Exception:
+        pass
+
 
 event_app: FastAPI = FastAPI(lifespan=lifespan)
 
+event_app.include_router(interact_router)
+
+
+@event_app.get("/healthcheck")
+def healthcheck():
+    return {"status": "ok"}
+
+
 if __name__ == "__main__":
     uvicorn.run(
-        app = event_app,
-        host = app_config.host,
-        port = app_config.port
-)
+        app=event_app,
+        host=app_config.host,
+        port=app_config.port,
+    )

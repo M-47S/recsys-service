@@ -90,4 +90,34 @@ resource "yandex_compute_instance" "vm" {
   scheduling_policy {
     preemptible = true
   }
+
+    # --- Копирование файлов на ВМ ---
+  provisioner "file" {
+    source      = "${path.module}/../docker-compose.yml" # путь на вашем ПК
+    destination = "/home/ubuntu/docker-compose.yml"       # путь на ВМ
+  }
+
+  provisioner "file" {
+    source      = "${path.module}/../.env"
+    destination = "/home/ubuntu/.env"
+  }
+
+  provisioner "file" {
+    source      = "${path.module}/../setup.sh"
+    destination = "/home/ubuntu/setup.sh"
+  }
+
+  provisioner "remote-exec" {
+    inline = [
+      "chmod +x /home/ubuntu/setup.sh",
+      "cd /home/ubuntu && ./setup.sh"
+    ]
+  }
+
+  connection {
+    type        = "ssh"
+    user        = "ubuntu"
+    private_key = file("${path.module}/../ssh-key")
+    host        = self.network_interface[0].nat_ip_address
+  }
 }

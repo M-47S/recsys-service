@@ -82,10 +82,10 @@ def cleanup(
     try:
         pg = request.app.state.pg_conn
         with pg.cursor() as cur:
-            cur.execute("TRUNCATE interactions RESTART IDENTITY")
+            cur.execute("TRUNCATE actions RESTART IDENTITY")
             cur.execute("TRUNCATE items")
         pg.commit()
-        LOGGER.info("PostgreSQL tables truncated")
+        LOGGER.info("PostgreSQL tables truncated (actions, items)")
     except Exception as e:
         LOGGER.warning(f"PostgreSQL truncate failed: {e}")
 

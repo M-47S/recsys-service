@@ -74,18 +74,28 @@ def _ensure_pg_tables(conn) -> None:
         )
         cur.execute(
             """
-            CREATE TABLE IF NOT EXISTS interactions (
+            CREATE TABLE IF NOT EXISTS actions (
                 id BIGSERIAL PRIMARY KEY,
                 user_id TEXT NOT NULL,
                 item_id TEXT NOT NULL,
-                action TEXT NOT NULL,
+                action INTEGER NOT NULL CHECK (action IN (-1, 1)),
                 ts TIMESTAMPTZ DEFAULT now(),
                 UNIQUE (user_id, item_id, action)
             );
             """
         )
-        cur.execute("CREATE INDEX IF NOT EXISTS idx_interactions_user ON interactions(user_id);")
-        cur.execute("CREATE INDEX IF NOT EXISTS idx_interactions_item ON interactions(item_id);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_actions_user ON actions(user_id);")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_actions_item ON actions(item_id);")
+        cur.execute(
+            """
+            CREATE OR REPLACE VIEW mart AS
+            SELECT user_id, item_id,
+                   AVG(action::float) AS mean_action,
+                   COUNT(*) AS views
+            FROM actions
+            GROUP BY user_id, item_id;
+            """
+        )
     conn.commit()
 
 

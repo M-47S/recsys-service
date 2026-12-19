@@ -101,11 +101,11 @@ services:
     networks:
       - recsys_rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 15s
-      timeout: 10s
-      retries: 5
-      start_period: 20s
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5672 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 40s
     logging:
       driver: json-file
       options:
@@ -193,7 +193,7 @@ services:
         max-file: "3"
 
   regular_pipeline:
-    image: m47s/regular_pipeline:1.0
+    image: m47s/regular_pipeline:1.1
     container_name: recsys_regular_pipeline
     restart: unless-stopped
     environment:

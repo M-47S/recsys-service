@@ -1,11 +1,8 @@
 # regular_pipeline/Dockerfile
-# Сборка (из директории модуля):
-#   cd regular_pipeline
-#   docker build -t recsys/regular_pipeline:latest .
 
 FROM python:3.11-slim
 
-# ─── Runtime env (дефолты; переопределяются через compose / -e) ─
+# ─── Runtime env ──────────────────────────────────────
 ENV PYTHONUNBUFFERED=1 \
     REDIS_HOST=localhost \
     REDIS_PORT=6379 \
@@ -25,27 +22,25 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# procps — для pgrep (healthcheck)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         procps \
+        libgomp1 \
+        libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-# Тяжёлые зависимости (mlflow, catboost, implicit, optuna) ставим
-# отдельным слоем — кэшируется и не пересобирается при правках кода
+# Тяжёлые зависимости отдельным слоем — кэшируется
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
-# Копируем содержимое модуля (включая подпапку training/) в /app/regular_pipeline/
+# Копируем модуль
 COPY . /app/regular_pipeline/
 
-# Директории для MLflow / Optuna / логов.
-# В compose они перекрываются bind-mount'ами с хоста.
+# Директории для MLflow / Optuna / логов
 RUN mkdir -p /projectDocker/mlflow/artifacts \
              /projectDocker/optuna \
              /projectDocker/logs/regular_pipeline
 
-# Наружу портов не открывает
 HEALTHCHECK --interval=60s --timeout=5s --start-period=30s --retries=3 \
     CMD pgrep -f "regular_pipeline.main" || exit 1
 

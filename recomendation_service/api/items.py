@@ -13,4 +13,5 @@ async def add_items(
     items: Annotated[ItemsRequest, Body()],
     db: Annotated[Redis, Depends(get_redis)]  
 ) -> None:
-    pass
+    item_ids = items.item_ids
+    

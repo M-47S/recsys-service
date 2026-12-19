@@ -7,7 +7,7 @@ from typing import List, Optional, Literal
 class RecsResponse(BaseModel):
     item_ids: List[str] = Field(default = [], 
                                 description="List of recommendations for certain user", 
-                                examples=["id1", "id2"])
+                                examples=[["id1", "id2"]])
     
 class ItemsRequest(BaseModel):
     item_ids: List[str] = Field(description="List of items indicies - must be not empty!")

@@ -113,6 +113,8 @@ coverage.xml
 Thumbs.db
 desktop.ini
 
+template/
+
 # ─── Docker (если будете собирать локально) ───────────────
 # docker-compose.override.yml
 # .docker/

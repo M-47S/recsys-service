@@ -1,12 +1,22 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Подготовка Windows-хоста для RecSys.
+    Prepare Windows host for RecSys stack.
+
 .DESCRIPTION
-    Создаёт структуру директорий в .\projectHost\, проверяет docker,
-    docker compose, наличие собранных образов и .env.
+    Creates ./projectHost/ structure, pulls all images (infra + app),
+    verifies .env, prints next steps.
+
 .EXAMPLE
     .\setup.ps1
+
+.NOTES
+    If PowerShell blocks scripts:
+        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+    Or:
+        powershell -ExecutionPolicy Bypass -File .\setup.ps1
+
+    Save file as UTF-8 with BOM to preserve non-ASCII chars.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -17,10 +27,10 @@ try {
     function Log-Warn { param([string]$Msg) Write-Host "[setup] $Msg" -ForegroundColor Yellow }
     function Log-Err  { param([string]$Msg) Write-Host "[setup] $Msg" -ForegroundColor Red }
 
-    # --- Pre-flight checks ---
+    # --- Pre-flight ---
     if (-not (Test-Path 'docker-compose.yml')) {
         Log-Err "docker-compose.yml not found in $PWD"
-        Log-Err "Run setup.ps1 from project root"
+        Log-Err "Run setup.ps1 from the project root"
         exit 1
     }
 
@@ -35,7 +45,7 @@ try {
         exit 1
     }
 
-    # --- Directories ---
+    # --- Directory structure ---
     $PROJECT_HOST = '.\projectHost'
     Log-Info ""
     Log-Info "Creating directory structure in $PROJECT_HOST"
@@ -62,34 +72,69 @@ try {
         }
     }
 
-    # --- Images ---
-    Log-Info ""
-    Log-Info "Checking pre-built images"
-
-    $images = @(
-        @{ Name = 'event_collector:1.0';        Build = 'cd event_collector; docker build -t event_collector:1.0 .; cd ..' },
-        @{ Name = 'recommendation_service:1.0'; Build = 'cd recomendation_service; docker build -t recommendation_service:1.0 .; cd ..' },
-        @{ Name = 'regular_pipeline:1.0';       Build = 'cd regular_pipeline; docker build -t regular_pipeline:1.0 .; cd ..' }
+    # --- Pull images ---
+    $infraImages = @(
+        'postgres:16-alpine',
+        'redis:7-alpine',
+        'qdrant/qdrant:v1.12.4',
+        'rabbitmq:3.13-management-alpine'
     )
 
-    $missing = 0
-    foreach ($img in $images) {
-        $name = $img['Name']
-        $buildCmd = $img['Build']
-        & docker image inspect $name 2>&1 | Out-Null
+    $appImages = @(
+        @{ Name = 'm47s/event_collector:1.0';        Build = 'cd event_collector; docker build -t m47s/event_collector:1.0 .; cd ..' },
+        @{ Name = 'm47s/recommendation_service:1.0'; Build = 'cd recomendation_service; docker build -t m47s/recommendation_service:1.0 .; cd ..' },
+        @{ Name = 'm47s/regular_pipeline:1.1';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.1 .; cd ..' }
+    )
+
+    Log-Info ""
+    Log-Info "Pulling infrastructure images"
+
+    foreach ($img in $infraImages) {
+        Log-Info "  -> docker pull $img"
+        & docker pull $img 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Log-Info "  [OK] $img"
+        }
+        else {
+            & docker image inspect $img 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Log-Warn "  [LOCAL] $img (pull failed, using local image)"
+            }
+            else {
+                Log-Err "  [MISSING] $img"
+            }
+        }
+    }
+
+    Log-Info ""
+    Log-Info "Pulling application images"
+
+    $missingApp = 0
+    foreach ($entry in $appImages) {
+        $name = $entry['Name']
+        $buildCmd = $entry['Build']
+        Log-Info "  -> docker pull $name"
+        & docker pull $name 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
             Log-Info "  [OK] $name"
         }
         else {
-            Log-Warn "  [MISSING] $name"
-            Log-Warn "    $buildCmd"
-            $missing = $missing + 1
+            & docker image inspect $name 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Log-Warn "  [LOCAL] $name (pull failed, using local build)"
+            }
+            else {
+                Log-Err "  [MISSING] $name"
+                Log-Err "    $buildCmd"
+                $missingApp++
+            }
         }
     }
 
-    if ($missing -gt 0) {
+    if ($missingApp -gt 0) {
         Log-Warn ""
-        Log-Warn "Missing images: $missing. Build them first, then re-run setup.ps1"
+        Log-Warn "Missing application images: $missingApp"
+        Log-Warn "Build them (commands above), then re-run setup.ps1"
     }
 
     # --- .env ---
@@ -103,7 +148,7 @@ try {
         Log-Info "  [OK] .env created"
     }
     else {
-        Log-Warn "  Neither .env nor .env.template found - defaults from compose will be used"
+        Log-Warn "  Neither .env nor .env.template found - compose defaults will be used"
     }
 
     # --- Structure dump ---

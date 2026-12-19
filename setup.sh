@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 
-# Обязательно cделать <chmod +x setup.sh> и запускать из корня проекта (там, где docker-compose.yml).
+# Run from the project root (where docker-compose.yml lives).
 
 set -euo pipefail
 
-# ═══════════════════════════════════════════════════════
-# Цветной вывод
-# ═══════════════════════════════════════════════════════
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
@@ -16,33 +13,33 @@ info()  { echo -e "${GREEN}[setup]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[setup]${NC} $*"; }
 error() { echo -e "${RED}[setup]${NC} $*" >&2; }
 
-# ═══════════════════════════════════════════════════════
-# Санитарные проверки
-# ═══════════════════════════════════════════════════════
+# --------------------------------------------------------------------
+# Pre-flight checks
+# --------------------------------------------------------------------
 if [ ! -f "docker-compose.yml" ]; then
-    error "docker-compose.yml не найден в текущей директории"
-    error "Запустите скрипт из корня проекта: cd <project_root> && ./setup.sh"
+    error "docker-compose.yml not found in $PWD"
+    error "Run setup.sh from the project root"
     exit 1
 fi
 
 if ! command -v docker >/dev/null 2>&1; then
-    error "docker не установлен"
-    error "Установка: apt update && apt install -y docker.io"
+    error "docker is not installed"
+    error "Install: apt update && apt install -y docker.io"
     exit 1
 fi
 
 if ! docker compose version >/dev/null 2>&1; then
-    error "docker compose plugin не установлен"
-    error "Установка: apt update && apt install -y docker-compose-plugin"
+    error "docker compose plugin is not installed"
     exit 1
 fi
 
-# ═══════════════════════════════════════════════════════
-# Структура директорий
-# ═══════════════════════════════════════════════════════
+# --------------------------------------------------------------------
+# Directory structure
+# --------------------------------------------------------------------
 PROJECT_HOST="./projectHost"
 
-info "Создаём структуру директорий в ${PROJECT_HOST}/"
+info ""
+info "Creating directory structure in ${PROJECT_HOST}/"
 
 DIRS=(
     "${PROJECT_HOST}/data/postgres"
@@ -65,98 +62,105 @@ for d in "${DIRS[@]}"; do
     fi
 done
 
-# ═══════════════════════════════════════════════════════
-# Права доступа на data-директории
-# ═══════════════════════════════════════════════════════
+# --------------------------------------------------------------------
+# Permissions on data dirs (needed for alpine images with different uids)
+# --------------------------------------------------------------------
 info ""
-info "Настраиваем права доступа на data-директории (chmod 777)"
-chmod 777 "${PROJECT_HOST}/data/postgres" 2>/dev/null || warn "chmod postgres failed"
-chmod 777 "${PROJECT_HOST}/data/redis"    2>/dev/null || warn "chmod redis failed"
-chmod 777 "${PROJECT_HOST}/data/qdrant"   2>/dev/null || warn "chmod qdrant failed"
-chmod 777 "${PROJECT_HOST}/data/rabbitmq" 2>/dev/null || warn "chmod rabbitmq failed"
-
-# ═══════════════════════════════════════════════════════
-# Проверка образов
-# ═══════════════════════════════════════════════════════
-info ""
-info "Проверяем наличие собранных образов:"
-
-IMAGES=(
-    "event_collector:1.0"
-    "recommendation_service:1.0"
-    "regular_pipeline:1.0"
-)
-
-MISSING=0
-for img in "${IMAGES[@]}"; do
-    if docker image inspect "$img" >/dev/null 2>&1; then
-        info "  [OK] $img"
-    else
-        warn "  [MISSING] $img"
-        # Подсказываем, как собрать
-        case "$img" in
-            event_collector:1.0)
-                warn "    cd event_collector && docker build -t $img . && cd .."
-                ;;
-            recommendation_service:1.0)
-                warn "    cd recomendation_service && docker build -t $img . && cd .."
-                ;;
-            regular_pipeline:1.0)
-                warn "    cd regular_pipeline && docker build -t $img . && cd .."
-                ;;
-        esac
-        MISSING=$((MISSING + 1))
+info "Setting permissions on data dirs (chmod 777)"
+for d in postgres redis qdrant rabbitmq; do
+    if [ -d "${PROJECT_HOST}/data/${d}" ]; then
+        chmod 777 "${PROJECT_HOST}/data/${d}" 2>/dev/null || warn "chmod ${d} failed"
     fi
 done
 
-if [ "$MISSING" -gt 0 ]; then
+# --------------------------------------------------------------------
+# Pull images: infrastructure + project
+# --------------------------------------------------------------------
+INFRA_IMAGES=(
+    "postgres:16-alpine"
+    "redis:7-alpine"
+    "qdrant/qdrant:v1.12.4"
+    "rabbitmq:3.13-management-alpine"
+)
+
+APP_IMAGES=(
+    "m47s/event_collector:1.0"
+    "m47s/recommendation_service:1.0"
+    "m47s/regular_pipeline:1.1"
+)
+
+info ""
+info "Pulling infrastructure images"
+
+for img in "${INFRA_IMAGES[@]}"; do
+    info "  -> docker pull ${img}"
+    if docker pull "${img}" >/dev/null 2>&1; then
+        info "  [OK] ${img}"
+    else
+        if docker image inspect "${img}" >/dev/null 2>&1; then
+            warn "  [LOCAL] ${img} (pull failed, using local image)"
+        else
+            error "  [MISSING] ${img}"
+        fi
+    fi
+done
+
+info ""
+info "Pulling application images"
+
+MISSING_APP=0
+for img in "${APP_IMAGES[@]}"; do
+    info "  -> docker pull ${img}"
+    if docker pull "${img}" >/dev/null 2>&1; then
+        info "  [OK] ${img}"
+    else
+        if docker image inspect "${img}" >/dev/null 2>&1; then
+            warn "  [LOCAL] ${img} (pull failed, using local build)"
+        else
+            error "  [MISSING] ${img}"
+            case "${img}" in
+                m47s/event_collector:1.0)
+                    error "    build: cd event_collector && docker build -t ${img} . && cd .."
+                    ;;
+                m47s/recommendation_service:1.0)
+                    error "    build: cd recomendation_service && docker build -t ${img} . && cd .."
+                    ;;
+                m47s/regular_pipeline:1.1)
+                    error "    build: cd regular_pipeline && docker build -t ${img} . && cd .."
+                    ;;
+            esac
+            MISSING_APP=$((MISSING_APP + 1))
+        fi
+    fi
+done
+
+if [ "$MISSING_APP" -gt 0 ]; then
     warn ""
-    warn "Не найдено образов: $MISSING"
-    warn "Соберите их (команды выше) и перезапустите setup.sh"
+    warn "Missing application images: ${MISSING_APP}"
+    warn "Build them (commands above), then re-run setup.sh"
 fi
 
-# ═══════════════════════════════════════════════════════
-# Проверка .env
-# ═══════════════════════════════════════════════════════
+# --------------------------------------------------------------------
+# .env
+# --------------------------------------------------------------------
 info ""
 if [ -f ".env" ]; then
-    info "  [OK] .env найден"
+    info "  [OK] .env present"
+elif [ -f ".env.template" ]; then
+    warn "  .env missing - copying from .env.template"
+    cp .env.template .env
+    info "  [OK] .env created"
 else
-    if [ -f ".env.template" ]; then
-        warn "  [MISSING] .env — копируем из .env.template"
-        cp .env.template .env
-        info "  [OK] .env создан из шаблона"
-    else
-        warn "  [MISSING] .env и .env.template — будут использованы дефолты из compose"
-    fi
+    warn "  Neither .env nor .env.template found - compose defaults will be used"
 fi
 
-# ═══════════════════════════════════════════════════════
-# Итоговая структура
-# ═══════════════════════════════════════════════════════
+# --------------------------------------------------------------------
+# Structure dump
+# --------------------------------------------------------------------
 info ""
-info "Структура ${PROJECT_HOST}/:"
+info "Structure of ${PROJECT_HOST}/:"
 if command -v tree >/dev/null 2>&1; then
     tree -L 3 "${PROJECT_HOST}"
 else
     find "${PROJECT_HOST}" -maxdepth 3 -type d | sort
 fi
-
-# ═══════════════════════════════════════════════════════
-# Что дальше
-# ═══════════════════════════════════════════════════════
-info ""
-info "═══════════ Setup complete ═══════════"
-info ""
-info "Дальнейшие шаги:"
-info "  1) docker compose up -d"
-info "  2) docker compose ps                    # дождаться healthy"
-info "  3) docker compose logs -f               # следить за логами"
-info ""
-info "Проверка эндпоинтов:"
-info "  curl http://localhost:5000/healthcheck"
-info "  curl http://localhost:5001/healthcheck"
-info ""
-info "Остановка:"
-info "  docker compose down                     # данные сохраняются"
-info "  docker compose down && rm -rf ${PROJECT_HOST}/data/*   # полный сброс БД"

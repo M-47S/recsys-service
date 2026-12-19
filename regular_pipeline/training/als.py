@@ -43,14 +43,22 @@ def _get_or_create_experiment(client: MlflowClient, experiment_name: str) -> str
     exp = client.get_experiment_by_name(experiment_name)
     if exp is not None:
         return exp.experiment_id
-    exp_id = client.create_experiment(
-        name=experiment_name,
-        artifact_location=mlflow_config["ARTIFACT_ROOT"],
-        tags=EXPS.get("ALS", {}).get("tags", {}),
-    )
+
+    artifact_location = None
+    if not mlflow_config["TRACKING_URI"].startswith("http"):
+        artifact_location = mlflow_config.get("ARTIFACT_ROOT")
+
+    kwargs = {
+        "name": experiment_name,
+        "tags": EXPS.get("ALS", {}).get("tags", {}),
+    }
+    if artifact_location:
+        kwargs["artifact_location"] = artifact_location
+
+    exp_id = client.create_experiment(**kwargs)
     LOGGER.info(
         f"[mlflow] Created experiment '{experiment_name}' "
-        f"(id={exp_id}, artifacts={mlflow_config['ARTIFACT_ROOT']})"
+        f"(id={exp_id}, artifacts={artifact_location or 'server-default'})"
     )
     return exp_id
 

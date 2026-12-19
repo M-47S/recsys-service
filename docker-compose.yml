@@ -112,6 +112,35 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.9.2
+    container_name: recsys_mlflow
+    restart: unless-stopped
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/artifacts
+      --serve-artifacts
+    volumes:
+      - ./projectHost/mlflow:/mlflow
+    ports:
+      - "${MLFLOW_UI_PORT:-5002}:5000"
+    networks:
+      - recsys_mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # ═══════════════════════════════════════════════════════
   # Сервисы приложения
   # ═══════════════════════════════════════════════════════
@@ -210,8 +239,7 @@ services:
       BROKER_PORT: 5672
       BROKER_USER: ${BROKER_USER:-guest}
       BROKER_PASSWORD: ${BROKER_PASSWORD:-guest}
-      MLFLOW_TRACKING_URI: sqlite:////projectDocker/mlflow/mlflow.db
-      MLFLOW_ARTIFACT_ROOT: /projectDocker/mlflow/artifacts
+      MLFLOW_TRACKING_URI: http://mlflow:5000
       MLFLOW_USER: ${MLFLOW_USER:-default}
       OPTUNA_STORAGE: sqlite:////projectDocker/optuna/optuna.db
     depends_on:
@@ -223,13 +251,15 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      mlflow:
+        condition: service_healthy
     networks:
       - recsys_pg
       - recsys_redis
       - recsys_qdrant
       - recsys_rabbitmq
+      - recsys_mlflow
     volumes:
-      - ./projectHost/mlflow:/projectDocker/mlflow
       - ./projectHost/optuna:/projectDocker/optuna
       - ./projectHost/logs:/projectDocker/logs
     command: >
@@ -254,4 +284,6 @@ networks:
   recsys_qdrant:
     driver: bridge
   recsys_rabbitmq:
+    driver: bridge
+  recsys_mlflow:
     driver: bridge

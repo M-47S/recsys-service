@@ -176,6 +176,7 @@ def init_db():
         password=PG_PASSWORD,
         dbname=PG_DATABASE,
     )
+    PG_DB.autocommit = True
     _ensure_pg_schema()
     LOGGER.info(f"[pg] connected: {postgre_config.host}:{postgre_config.port}")
 

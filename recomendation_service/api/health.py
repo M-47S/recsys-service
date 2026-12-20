@@ -82,12 +82,17 @@ def cleanup(
     try:
         pg = request.app.state.pg_conn
         with pg.cursor() as cur:
+            cur.execute("SET lock_timeout = '3s'")
             cur.execute("TRUNCATE actions RESTART IDENTITY")
             cur.execute("TRUNCATE items")
         pg.commit()
         LOGGER.info("PostgreSQL tables truncated (actions, items)")
     except Exception as e:
         LOGGER.warning(f"PostgreSQL truncate failed: {e}")
+        try:
+            pg.rollback()
+        except Exception:
+            pass
 
     # RabbitMQ
     _purge_rabbitmq()

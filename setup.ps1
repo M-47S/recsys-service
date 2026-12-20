@@ -63,6 +63,28 @@ try {
         }
     }
 
+    Log-Info ""
+    Log-Info "Creating log files"
+    $logs = @(
+        "$PROJECT_HOST\logs\postgres\postgres.log",
+        "$PROJECT_HOST\logs\redis\redis.log",
+        "$PROJECT_HOST\logs\qdrant\qdrant.log",
+        "$PROJECT_HOST\logs\rabbitmq\rabbitmq.log",
+        "$PROJECT_HOST\logs\mlflow\mlflow.log",
+        "$PROJECT_HOST\logs\event_collector\event_collector.log",
+        "$PROJECT_HOST\logs\recomendation_service\recomendation_service.log",
+        "$PROJECT_HOST\logs\regular_pipeline\regular_pipeline.log"
+    )
+    foreach ($f in $logs) {
+        if (Test-Path $f) {
+            Log-Info "  = $f (already exists)"
+        }
+        else {
+            New-Item -ItemType File -Path $f -Force | Out-Null
+            Log-Info "  + $f (created)"
+        }
+    }
+
     $infraImages = @(
         'postgres:16-alpine',
         'redis:7-alpine',
@@ -73,8 +95,8 @@ try {
 
     $appImages = @(
         @{ Name = 'm47s/event_collector:1.2';        Build = 'cd event_collector; docker build -t m47s/event_collector:1.2 .; cd ..' },
-        @{ Name = 'm47s/recommendation_service:1.2'; Build = 'cd recomendation_service; docker build -t m47s/recommendation_service:1.2 .; cd ..' },
-        @{ Name = 'm47s/regular_pipeline:1.2';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.2 .; cd ..' }
+        @{ Name = 'm47s/recommendation_service:1.3'; Build = 'cd recomendation_service; docker build -t m47s/recommendation_service:1.3 .; cd ..' },
+        @{ Name = 'm47s/regular_pipeline:1.3';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.3 .; cd ..' }
     )
 
     Log-Info ""

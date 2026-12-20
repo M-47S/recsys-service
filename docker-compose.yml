@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: ${PG_USER:-postgres}
       POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
       POSTGRES_DB: ${PG_DATABASE:-recsys}
-    entrypoint: ["sh", "-c", "set -o pipefail; docker-entrypoint.sh postgres 2>&1 | tee -a /projectDocker/logs/postgres/postgres.log"]
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh postgres 2>&1 | tee -a /projectDocker/logs/postgres/postgres.log"]
     volumes:
       - ./projectHost/data/postgres:/var/lib/postgresql/data
       - ./projectHost/logs:/projectDocker/logs
@@ -31,7 +31,7 @@ services:
     image: redis:7-alpine
     container_name: recsys_redis
     restart: unless-stopped
-    entrypoint: ["sh", "-c", "set -o pipefail; docker-entrypoint.sh redis-server --appendonly yes 2>&1 | tee -a /projectDocker/logs/redis/redis.log"]
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh redis-server --appendonly yes 2>&1 | tee -a /projectDocker/logs/redis/redis.log"]
     volumes:
       - ./projectHost/data/redis:/data
       - ./projectHost/logs:/projectDocker/logs
@@ -55,7 +55,7 @@ services:
     image: qdrant/qdrant:v1.12.4
     container_name: recsys_qdrant
     restart: unless-stopped
-    entrypoint: ["sh", "-c", "set -o pipefail; ./entrypoint.sh 2>&1 | tee -a /projectDocker/logs/qdrant/qdrant.log"]
+    entrypoint: ["sh", "-c", "./entrypoint.sh 2>&1 | tee -a /projectDocker/logs/qdrant/qdrant.log"]
     volumes:
       - ./projectHost/data/qdrant:/qdrant/storage
       - ./projectHost/logs:/projectDocker/logs
@@ -83,7 +83,7 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${BROKER_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-guest}
-    entrypoint: ["sh", "-c", "set -o pipefail; docker-entrypoint.sh rabbitmq-server 2>&1 | tee -a /projectDocker/logs/rabbitmq/rabbitmq.log"]
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh rabbitmq-server 2>&1 | tee -a /projectDocker/logs/rabbitmq/rabbitmq.log"]
     volumes:
       - ./projectHost/data/rabbitmq:/var/lib/rabbitmq
       - ./projectHost/logs:/projectDocker/logs
@@ -108,7 +108,7 @@ services:
     image: ghcr.io/mlflow/mlflow:v2.9.2
     container_name: recsys_mlflow
     restart: unless-stopped
-    entrypoint: ["sh", "-c", "set -o pipefail; mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts --serve-artifacts 2>&1 | tee -a /projectDocker/logs/mlflow/mlflow.log"]
+    entrypoint: ["sh", "-c", "mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts --serve-artifacts 2>&1 | tee -a /projectDocker/logs/mlflow/mlflow.log"]
     volumes:
       - ./projectHost/mlflow:/mlflow
       - ./projectHost/logs:/projectDocker/logs
@@ -120,8 +120,8 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"]
       interval: 30s
       timeout: 5s
-      start_period: 20s
-      retries: 3
+      start_period: 60s
+      retries: 5
     logging:
       driver: json-file
       options:
@@ -157,7 +157,7 @@ services:
         max-file: "3"
 
   recommendation_service:
-    image: m47s/recommendation_service:1.2
+    image: m47s/recommendation_service:1.3
     container_name: recsys_recommendation_service
     restart: unless-stopped
     environment:
@@ -205,7 +205,7 @@ services:
         max-file: "3"
 
   regular_pipeline:
-    image: m47s/regular_pipeline:1.2
+    image: m47s/regular_pipeline:1.3
     container_name: recsys_regular_pipeline
     restart: unless-stopped
     environment:

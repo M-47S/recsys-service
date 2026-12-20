@@ -60,12 +60,34 @@ for d in "${DIRS[@]}"; do
 done
 
 info ""
-info "Setting permissions on data dirs (chmod 777)"
-for d in postgres redis qdrant rabbitmq; do
-    if [ -d "${PROJECT_HOST}/data/${d}" ]; then
-        chmod 777 "${PROJECT_HOST}/data/${d}" 2>/dev/null || warn "chmod ${d} failed"
+info "Creating log files"
+LOGS=(
+    "${PROJECT_HOST}/logs/postgres/postgres.log"
+    "${PROJECT_HOST}/logs/redis/redis.log"
+    "${PROJECT_HOST}/logs/qdrant/qdrant.log"
+    "${PROJECT_HOST}/logs/rabbitmq/rabbitmq.log"
+    "${PROJECT_HOST}/logs/mlflow/mlflow.log"
+    "${PROJECT_HOST}/logs/event_collector/event_collector.log"
+    "${PROJECT_HOST}/logs/recomendation_service/recomendation_service.log"
+    "${PROJECT_HOST}/logs/regular_pipeline/regular_pipeline.log"
+)
+for f in "${LOGS[@]}"; do
+    if [ -f "$f" ]; then
+        info "  = $f (already exists)"
+    else
+        touch "$f"
+        info "  + $f (created)"
     fi
 done
+
+info ""
+info "Setting permissions on data and logs dirs (chmod 777)"
+for d in postgres redis qdrant rabbitmq; do
+    if [ -d "${PROJECT_HOST}/data/${d}" ]; then
+        chmod 777 "${PROJECT_HOST}/data/${d}" 2>/dev/null || warn "chmod data/${d} failed"
+    fi
+done
+chmod -R 777 "${PROJECT_HOST}/logs" 2>/dev/null || warn "chmod logs failed"
 
 INFRA_IMAGES=(
     "postgres:16-alpine"
@@ -77,8 +99,8 @@ INFRA_IMAGES=(
 
 APP_IMAGES=(
     "m47s/event_collector:1.2"
-    "m47s/recommendation_service:1.2"
-    "m47s/regular_pipeline:1.2"
+    "m47s/recommendation_service:1.3"
+    "m47s/regular_pipeline:1.3"
 )
 
 info ""
@@ -114,10 +136,10 @@ for img in "${APP_IMAGES[@]}"; do
                 m47s/event_collector:1.2)
                     error "    build: cd event_collector && docker build -t ${img} . && cd .."
                     ;;
-                m47s/recommendation_service:1.2)
+                m47s/recommendation_service:1.3)
                     error "    build: cd recomendation_service && docker build -t ${img} . && cd .."
                     ;;
-                m47s/regular_pipeline:1.2)
+                m47s/regular_pipeline:1.3)
                     error "    build: cd regular_pipeline && docker build -t ${img} . && cd .."
                     ;;
             esac

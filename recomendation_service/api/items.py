@@ -82,4 +82,4 @@ async def add_items(
     except Exception as e:
         LOGGER.warning(f"Redis sadd all_items failed: {e}")
 
-    return {"status": "ok", "count": len(item_ids)}
+    return 200

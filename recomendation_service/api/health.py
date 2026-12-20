@@ -25,7 +25,7 @@ ROUTER: APIRouter = APIRouter(tags=["health"])
 
 @ROUTER.get("/healthcheck")
 def healthcheck():
-    return {"status": "ok"}
+    return 200
 
 
 def _recreate_collection(qdrant_db: QdrantClient, name: str) -> None:
@@ -92,4 +92,4 @@ def cleanup(
     # RabbitMQ
     _purge_rabbitmq()
 
-    return {"status": "cleaned"}
+    return 200

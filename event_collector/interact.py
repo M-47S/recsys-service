@@ -47,4 +47,4 @@ def interact(
         LOGGER.error(f"Failed to publish interact event: {e}")
         raise HTTPException(status_code=503, detail="Broker unavailable")
 
-    return {"status": "ok"}
+    return 200

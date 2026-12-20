@@ -42,7 +42,7 @@ event_app.include_router(interact_router)
 
 @event_app.get("/healthcheck")
 def healthcheck():
-    return {"status": "ok"}
+    return True
 
 
 if __name__ == "__main__":

@@ -273,11 +273,15 @@ def _ranker_objective(
         random_seed=42,
         verbose=False,
     )
-    model.fit(
-        train_pool,
-        eval_set=val_pool,
-        use_best_model=val_pool is not None,
-    )
+    try:
+        model.fit(
+            train_pool,
+            eval_set=val_pool,
+            use_best_model=val_pool is not None,
+        )
+    except Exception as e:
+        LOGGER.warning(f"[rank] trial {trial.number} failed: {e}")
+        raise optuna.TrialPruned()
     fit_time = time.time() - t0
 
     ndcg = _extract_ndcg(model)
@@ -402,7 +406,7 @@ def train(pg, als_result: Dict) -> Optional[Dict]:
                 mlflow.log_metric("optuna_time_sec", optuna_time)
                 mlflow.log_params({f"best_{k}": v for k, v in best_params.items()})
         else:
-            LOGGER.info("[rank] val set слишком мал (<5 юзеров) — берём дефолтные параметры")
+            LOGGER.info("[rank] no val set — using default params")
             best_params = dict(RANKER_DEFAULT_PARAMS)
             best_params.setdefault("bootstrap_type", "Bernoulli")
 

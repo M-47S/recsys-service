@@ -280,7 +280,11 @@ def start_train():
             LOGGER.warning("[train] ALS returned no result — skip ranker & recs")
             return
 
-        ranker_result = ranking.train(PG_DB, als_result)
+        ranker_result = None
+        try:
+            ranker_result = ranking.train(PG_DB, als_result)
+        except Exception as e:
+            LOGGER.warning(f"[train] ranker failed: {e}. Using ALS-only recs.")
 
         recs.generate_and_cache(PG_DB, REDIS_DB, als_result, ranker_result)
 

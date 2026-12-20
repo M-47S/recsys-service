@@ -88,13 +88,13 @@ resource "yandex_compute_instance" "vm" {
   }
 
   scheduling_policy {
-    preemptible = true
+    preemptible = false #Прерываемость (Скидка > 50%)
   }
 
     # --- Копирование файлов на ВМ ---
   provisioner "file" {
-    source      = "${path.module}/../docker-compose.yml" # путь на вашем ПК
-    destination = "/home/ubuntu/docker-compose.yml"       # путь на ВМ
+    source      = "${path.module}/../docker-compose.yml" 
+    destination = "/home/ubuntu/docker-compose.yml"     
   }
 
   provisioner "file" {
@@ -110,7 +110,8 @@ resource "yandex_compute_instance" "vm" {
   provisioner "remote-exec" {
     inline = [
       "chmod +x /home/ubuntu/setup.sh",
-      "cd /home/ubuntu && ./setup.sh"
+      "cd /home/ubuntu",
+      "./setup.sh"
     ]
   }
 

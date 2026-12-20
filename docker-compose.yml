@@ -146,7 +146,7 @@ services:
   # ═══════════════════════════════════════════════════════
 
   event_collector:
-    image: m47s/event_collector:1.0
+    image: m47s/event_collector:1.1
     container_name: recsys_event_collector
     restart: unless-stopped
     environment:
@@ -174,7 +174,7 @@ services:
         max-file: "3"
 
   recommendation_service:
-    image: m47s/recommendation_service:1.0
+    image: m47s/recommendation_service:1.1
     container_name: recsys_recommendation_service
     restart: unless-stopped
     environment:

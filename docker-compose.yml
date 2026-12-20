@@ -1,19 +1,4 @@
-# docker-compose.yml
-
-# Запуск:     docker compose -p recsys-app up -d
-# Остановка:  docker compose -p recsys-app down
-
-# Подразумевается, что образы я уже запушил на dockerhub:
-#   m47s/event_collector:x_version
-#   m47s/recommendation_service:y_version
-#   m47s/regular_pipeline:z_version
-
 services:
-  # ═══════════════════════════════════════════════════════
-  # Инфраструктура — каждая БД в своей bridge-сети,
-  # данные на хосте в ./projectHost/data/<service>/
-  # ═══════════════════════════════════════════════════════
-
   postgres:
     image: postgres:16-alpine
     container_name: recsys_postgres
@@ -22,8 +7,10 @@ services:
       POSTGRES_USER: ${PG_USER:-postgres}
       POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
       POSTGRES_DB: ${PG_DATABASE:-recsys}
+    entrypoint: ["sh", "-c", "set -o pipefail; docker-entrypoint.sh postgres 2>&1 | tee -a /projectDocker/logs/postgres/postgres.log"]
     volumes:
       - ./projectHost/data/postgres:/var/lib/postgresql/data
+      - ./projectHost/logs:/projectDocker/logs
     ports:
       - "${PG_PORT:-5432}:5432"
     networks:
@@ -44,9 +31,10 @@ services:
     image: redis:7-alpine
     container_name: recsys_redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    entrypoint: ["sh", "-c", "set -o pipefail; docker-entrypoint.sh redis-server --appendonly yes 2>&1 | tee -a /projectDocker/logs/redis/redis.log"]
     volumes:
       - ./projectHost/data/redis:/data
+      - ./projectHost/logs:/projectDocker/logs
     ports:
       - "${REDIS_PORT:-6379}:6379"
     networks:
@@ -67,8 +55,10 @@ services:
     image: qdrant/qdrant:v1.12.4
     container_name: recsys_qdrant
     restart: unless-stopped
+    entrypoint: ["sh", "-c", "set -o pipefail; ./entrypoint.sh 2>&1 | tee -a /projectDocker/logs/qdrant/qdrant.log"]
     volumes:
       - ./projectHost/data/qdrant:/qdrant/storage
+      - ./projectHost/logs:/projectDocker/logs
     ports:
       - "${QDRANT_PORT:-6333}:6333"
       - "${QDRANT_GRPC_PORT:-6334}:6334"
@@ -93,8 +83,10 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${BROKER_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-guest}
+    entrypoint: ["sh", "-c", "set -o pipefail; docker-entrypoint.sh rabbitmq-server 2>&1 | tee -a /projectDocker/logs/rabbitmq/rabbitmq.log"]
     volumes:
       - ./projectHost/data/rabbitmq:/var/lib/rabbitmq
+      - ./projectHost/logs:/projectDocker/logs
     ports:
       - "${BROKER_PORT:-5672}:5672"
       - "${BROKER_MGMT_PORT:-15672}:15672"
@@ -116,15 +108,10 @@ services:
     image: ghcr.io/mlflow/mlflow:v2.9.2
     container_name: recsys_mlflow
     restart: unless-stopped
-    command: >
-      mlflow server
-      --host 0.0.0.0
-      --port 5000
-      --backend-store-uri sqlite:////mlflow/mlflow.db
-      --artifacts-destination /mlflow/artifacts
-      --serve-artifacts
+    entrypoint: ["sh", "-c", "set -o pipefail; mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts --serve-artifacts 2>&1 | tee -a /projectDocker/logs/mlflow/mlflow.log"]
     volumes:
       - ./projectHost/mlflow:/mlflow
+      - ./projectHost/logs:/projectDocker/logs
     ports:
       - "${MLFLOW_UI_PORT:-5002}:5000"
     networks:
@@ -140,10 +127,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-  # ═══════════════════════════════════════════════════════
-  # Сервисы приложения
-  # ═══════════════════════════════════════════════════════
 
   event_collector:
     image: m47s/event_collector:1.2
@@ -271,10 +254,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
-
-# ═══════════════════════════════════════════════════════
-# Networks — изоляция БД друг от друга
-# ═══════════════════════════════════════════════════════
 
 networks:
   recsys_pg:

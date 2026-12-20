@@ -3,20 +3,8 @@
 .SYNOPSIS
     Prepare Windows host for RecSys stack.
 
-.DESCRIPTION
-    Creates ./projectHost/ structure, pulls all images (infra + app),
-    verifies .env, prints next steps.
-
 .EXAMPLE
     .\setup.ps1
-
-.NOTES
-    If PowerShell blocks scripts:
-        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-    Or:
-        powershell -ExecutionPolicy Bypass -File .\setup.ps1
-
-    Save file as UTF-8 with BOM to preserve non-ASCII chars.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +15,6 @@ try {
     function Log-Warn { param([string]$Msg) Write-Host "[setup] $Msg" -ForegroundColor Yellow }
     function Log-Err  { param([string]$Msg) Write-Host "[setup] $Msg" -ForegroundColor Red }
 
-    # --- Pre-flight ---
     if (-not (Test-Path 'docker-compose.yml')) {
         Log-Err "docker-compose.yml not found in $PWD"
         Log-Err "Run setup.ps1 from the project root"
@@ -45,7 +32,6 @@ try {
         exit 1
     }
 
-    # --- Directory structure ---
     $PROJECT_HOST = '.\projectHost'
     Log-Info ""
     Log-Info "Creating directory structure in $PROJECT_HOST"
@@ -57,6 +43,11 @@ try {
         "$PROJECT_HOST\data\rabbitmq",
         "$PROJECT_HOST\mlflow\artifacts",
         "$PROJECT_HOST\optuna",
+        "$PROJECT_HOST\logs\postgres",
+        "$PROJECT_HOST\logs\redis",
+        "$PROJECT_HOST\logs\qdrant",
+        "$PROJECT_HOST\logs\rabbitmq",
+        "$PROJECT_HOST\logs\mlflow",
         "$PROJECT_HOST\logs\event_collector",
         "$PROJECT_HOST\logs\recomendation_service",
         "$PROJECT_HOST\logs\regular_pipeline"
@@ -72,7 +63,6 @@ try {
         }
     }
 
-    # --- Pull images ---
     $infraImages = @(
         'postgres:16-alpine',
         'redis:7-alpine',
@@ -138,7 +128,6 @@ try {
         Log-Warn "Build them (commands above), then re-run setup.ps1"
     }
 
-    # --- .env ---
     Log-Info ""
     if (Test-Path '.env') {
         Log-Info "  [OK] .env present"
@@ -152,7 +141,6 @@ try {
         Log-Warn "  Neither .env nor .env.template found - compose defaults will be used"
     }
 
-    # --- Structure dump ---
     Log-Info ""
     Log-Info "Structure of $PROJECT_HOST"
     $base = (Get-Location).Path

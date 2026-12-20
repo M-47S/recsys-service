@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
 
-# Run from the project root (where docker-compose.yml lives).
-
 set -euo pipefail
 
 GREEN='\033[0;32m'
@@ -13,9 +11,6 @@ info()  { echo -e "${GREEN}[setup]${NC} $*"; }
 warn()  { echo -e "${YELLOW}[setup]${NC} $*"; }
 error() { echo -e "${RED}[setup]${NC} $*" >&2; }
 
-# --------------------------------------------------------------------
-# Pre-flight checks
-# --------------------------------------------------------------------
 if [ ! -f "docker-compose.yml" ]; then
     error "docker-compose.yml not found in $PWD"
     error "Run setup.sh from the project root"
@@ -33,9 +28,6 @@ if ! docker compose version >/dev/null 2>&1; then
     exit 1
 fi
 
-# --------------------------------------------------------------------
-# Directory structure
-# --------------------------------------------------------------------
 PROJECT_HOST="./projectHost"
 
 info ""
@@ -48,6 +40,11 @@ DIRS=(
     "${PROJECT_HOST}/data/rabbitmq"
     "${PROJECT_HOST}/mlflow/artifacts"
     "${PROJECT_HOST}/optuna"
+    "${PROJECT_HOST}/logs/postgres"
+    "${PROJECT_HOST}/logs/redis"
+    "${PROJECT_HOST}/logs/qdrant"
+    "${PROJECT_HOST}/logs/rabbitmq"
+    "${PROJECT_HOST}/logs/mlflow"
     "${PROJECT_HOST}/logs/event_collector"
     "${PROJECT_HOST}/logs/recomendation_service"
     "${PROJECT_HOST}/logs/regular_pipeline"
@@ -62,9 +59,6 @@ for d in "${DIRS[@]}"; do
     fi
 done
 
-# --------------------------------------------------------------------
-# Permissions on data dirs (needed for alpine images with different uids)
-# --------------------------------------------------------------------
 info ""
 info "Setting permissions on data dirs (chmod 777)"
 for d in postgres redis qdrant rabbitmq; do
@@ -73,9 +67,6 @@ for d in postgres redis qdrant rabbitmq; do
     fi
 done
 
-# --------------------------------------------------------------------
-# Pull images: infrastructure + project
-# --------------------------------------------------------------------
 INFRA_IMAGES=(
     "postgres:16-alpine"
     "redis:7-alpine"
@@ -141,9 +132,6 @@ if [ "$MISSING_APP" -gt 0 ]; then
     warn "Build them (commands above), then re-run setup.sh"
 fi
 
-# --------------------------------------------------------------------
-# .env
-# --------------------------------------------------------------------
 info ""
 if [ -f ".env" ]; then
     info "  [OK] .env present"
@@ -155,9 +143,6 @@ else
     warn "  Neither .env nor .env.template found - compose defaults will be used"
 fi
 
-# --------------------------------------------------------------------
-# Structure dump
-# --------------------------------------------------------------------
 info ""
 info "Structure of ${PROJECT_HOST}/:"
 if command -v tree >/dev/null 2>&1; then

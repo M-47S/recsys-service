@@ -55,7 +55,7 @@ def _purge_rabbitmq() -> None:
         LOGGER.warning(f"Failed to purge RabbitMQ queue: {e}")
 
 
-@ROUTER.post("/cleanup")
+@ROUTER.api_route("/cleanup", methods=["GET", "POST"])
 def cleanup(
     request: Request,
     redis_db: Annotated[Redis, Depends(get_redis)],

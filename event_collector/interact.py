@@ -7,7 +7,6 @@ import threading
 
 from fastapi import APIRouter, Body, Depends, Request
 from pika import BasicProperties
-from pika.channel import Channel
 from pika.exceptions import (
   AMQPConnectionError,
   ChannelWrongStateError,
@@ -21,8 +20,8 @@ LOGGER = logging.getLogger(__name__)
 
 ROUTER: APIRouter = APIRouter(prefix="/interact", tags=["interact"])
 
-# один lock на процесс: 50 параллельных запросов не должны гонять реконнект
-_broker_lock = threading.Lock()
+# свой канал у каждого threadpool-потока: гонки на канале нет как класса
+_tls = threading.local()
 
 
 def get_exchange(request: Request) -> str:
@@ -33,33 +32,28 @@ def get_routing_key(request: Request) -> str:
   return request.app.state.routing_key
 
 
-def _get_broker(app_state) -> Channel:
-  with _broker_lock:
-      ch = getattr(app_state, "broker", None)
-      if ch is not None and ch.is_open:
-          return ch
-      ch = create_channel()
-      app_state.broker = ch
+def _get_channel():
+  """Живой канал текущего потока или новый (heartbeat=0 внутри create_channel)."""
+  ch = getattr(_tls, "ch", None)
+  if ch is not None and ch.is_open:
       return ch
-
-
-def _drop_broker(app_state) -> None:
-  with _broker_lock:
-      app_state.broker = None
+  ch = create_channel()
+  _tls.ch = ch
+  return ch
 
 
 @ROUTER.post("")
 def interact(
-  payload: Annotated[InteractRequest, Body()],   
-  request: Request,                              
+  payload: Annotated[InteractRequest, Body()],   # тело запроса
+  request: Request,                              # настоящий Request
   exchange: Annotated[str, Depends(get_exchange)],
   routing_key: Annotated[str, Depends(get_routing_key)],
 ):
   body = json.dumps(payload.to_dict()).encode("utf-8")
   for attempt in (1, 2):
       try:
-          broker = _get_broker(request.app.state)
-          broker.basic_publish(
+          ch = _get_channel()
+          ch.basic_publish(
               exchange=exchange,
               routing_key=routing_key,
               body=body,
@@ -68,6 +62,6 @@ def interact(
           return 200
       except (ChannelWrongStateError, StreamLostError, AMQPConnectionError) as e:
           LOGGER.warning(f"publish failed (attempt {attempt}): {e}")
-          _drop_broker(request.app.state)   
+          _tls.ch = None   
   LOGGER.error("publish failed after reconnect, returning 200 anyway")
   return 200   

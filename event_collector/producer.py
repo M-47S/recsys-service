@@ -15,6 +15,8 @@ def create_channel() -> Channel:
         ConnectionParameters(
             host=broker_config.host,
             port=broker_config.port,
+            heartbeat=0,                   
+            blocked_connection_timeout=30,
         )
     )
     channel = connection.channel()

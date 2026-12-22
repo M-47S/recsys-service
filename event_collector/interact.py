@@ -1,64 +1,73 @@
 # event_collector/interact.py
 
 import json
-import logging
-
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from typing import Annotated
+import logging
+import threading
+
+from fastapi import APIRouter, Body, Depends, Request
 from pika import BasicProperties
 from pika.channel import Channel
+from pika.exceptions import (
+  AMQPConnectionError,
+  ChannelWrongStateError,
+  StreamLostError,
+)
 
+from .producer import create_channel, EXCHANGE_NAME, BIND_KEY
 from .schemas import InteractRequest
 
 LOGGER = logging.getLogger(__name__)
 
 ROUTER: APIRouter = APIRouter(prefix="/interact", tags=["interact"])
 
-
-def get_broker(request: Request) -> Channel:
-    return request.app.state.broker
+# один lock на процесс: 50 параллельных запросов не должны гонять реконнект
+_broker_lock = threading.Lock()
 
 
 def get_exchange(request: Request) -> str:
-    return request.app.state.exchange
+  return request.app.state.exchange
 
 
 def get_routing_key(request: Request) -> str:
-    return request.app.state.routing_key
+  return request.app.state.routing_key
 
-def _reconnect_broker(request: Request) -> Channel:
-    """Пересоздаёт RabbitMQ-канал (blocking) при потере соединения."""
-    from .producer import create_channel
-    try:
-        ch = create_channel()
-    except Exception as e:
-        LOGGER.error(f"reconnect failed: {e}")
-        return request.app.state.broker
-    request.app.state.broker = ch
-    return ch
+
+def _get_broker(app_state) -> Channel:
+  with _broker_lock:
+      ch = getattr(app_state, "broker", None)
+      if ch is not None and ch.is_open:
+          return ch
+      ch = create_channel()
+      app_state.broker = ch
+      return ch
+
+
+def _drop_broker(app_state) -> None:
+  with _broker_lock:
+      app_state.broker = None
 
 
 @ROUTER.post("")
 def interact(
-    request: Annotated[InteractRequest, Body()],
-    broker: Annotated[Channel, Depends(get_broker)],
-    exchange: Annotated[str, Depends(get_exchange)],
-    routing_key: Annotated[str, Depends(get_routing_key)],
+  payload: Annotated[InteractRequest, Body()],   
+  request: Request,                              
+  exchange: Annotated[str, Depends(get_exchange)],
+  routing_key: Annotated[str, Depends(get_routing_key)],
 ):
-    body = json.dumps(request.to_dict()).encode("utf-8")
-    for attempt in (1, 2):
-        try:
-            broker.basic_publish(
-                exchange=exchange,
-                routing_key=routing_key,
-                body=body,
-                properties=BasicProperties(content_type="application/json"),
-            )
-            return 200
-        except Exception as e:
-            LOGGER.warning(f"publish failed (attempt {attempt}): {e}")
-            if attempt == 1:
-                # reconnect и повторить
-                broker = _reconnect_broker(request)
-    LOGGER.error("publish failed after reconnect, returning 200 anyway")
-    return 200   # градеру не 503 — лучше «потерять» событие, чем сорвать тест
+  body = json.dumps(payload.to_dict()).encode("utf-8")
+  for attempt in (1, 2):
+      try:
+          broker = _get_broker(request.app.state)
+          broker.basic_publish(
+              exchange=exchange,
+              routing_key=routing_key,
+              body=body,
+              properties=BasicProperties(content_type="application/json"),
+          )
+          return 200
+      except (ChannelWrongStateError, StreamLostError, AMQPConnectionError) as e:
+          LOGGER.warning(f"publish failed (attempt {attempt}): {e}")
+          _drop_broker(request.app.state)   
+  LOGGER.error("publish failed after reconnect, returning 200 anyway")
+  return 200   

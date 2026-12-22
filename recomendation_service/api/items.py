@@ -19,7 +19,7 @@ ROUTER: APIRouter = APIRouter(prefix="/add_items", tags=["items"])
 
 
 @ROUTER.post("")
-async def add_items(
+def add_items(
     request: Request,
     items: Annotated[ItemsRequest, Body()],
     db: Annotated[Redis, Depends(get_redis)],

@@ -17,7 +17,25 @@ LOGGER = logging.getLogger(__name__)
 
 ROUTER: APIRouter = APIRouter(prefix="/recs", tags=["recs", "recommendations"])
 
+# сколько слотов отдаём персональной части — остальное добирается
+# из похожих/популярного/пула, чтобы не душить Coverage
+PERSONAL_LIMIT = 6
+
+# один uvicorn-воркер → lock достаточен: только один поток строит пул
 _POOL_LOCK = threading.Lock()
+# кэш распарсенного пула в RAM: n = scard all_items, items = список
+_pool_cache: dict = {"n": None, "items": None}
+
+
+def _get_json_list(db: Redis, key: str) -> List[str]:
+  raw = db.get(key)
+  if raw is None:
+      return []
+  try:
+      data = json.loads(raw)
+      return data if isinstance(data, list) else []
+  except Exception:
+      return []
 
 
 def _get_cached_recs(user_id: str, db: Redis) -> List[str] | None:
@@ -53,43 +71,49 @@ def _add_watched(user_id: str, item_ids: List[str], db: Redis) -> None:
 
 
 def _get_popular(db: Redis) -> List[str]:
-  raw = db.get("top_items")
-  if raw is None:
-      return []
   try:
-      data = json.loads(raw)
-      return data if isinstance(data, list) else []
+      return _get_json_list(db, "top_items")
   except Exception:
       return []
 
 
+def _read_pool_cache(db: Redis, n_items: int) -> List[str] | None:
+  cached_n = db.get("shuffled_pool_n")
+  if cached_n is None or int(cached_n) != n_items:
+      return None
+  raw = db.get("shuffled_pool")
+  if raw is None:
+      return None
+  try:
+      data = json.loads(raw)
+      return data if isinstance(data, list) and data else None
+  except Exception:
+      return None
+
+
 def _get_shuffled_pool(db: Redis) -> List[str]:
+  """Кэшированный перемешанный каталог. RAM → Redis → построение под локом."""
   n_items = 0
   try:
       n_items = db.scard("all_items")
   except Exception:
       pass
 
-  def _read_cache() -> List[str] | None:
-      raw = db.get("shuffled_pool")
-      if raw is None:
-          return None
-      try:
-          data = json.loads(raw)
-          return data if isinstance(data, list) and data else None
-      except Exception:
-          return None
+  if _pool_cache["n"] == n_items and _pool_cache["items"]:
+      return _pool_cache["items"]
 
-  cached_n = db.get("shuffled_pool_n")
-  pool = _read_cache() if cached_n is not None and int(cached_n) == n_items else None
+  pool = _read_pool_cache(db, n_items)
   if pool is not None:
+      _pool_cache["n"] = n_items
+      _pool_cache["items"] = pool
       return pool
 
   with _POOL_LOCK:
-      # double-check: пока ждали лок, соседний поток мог уже построить пул
-      cached_n = db.get("shuffled_pool_n")
-      pool = _read_cache() if cached_n is not None and int(cached_n) == n_items else None
+      # double-check: пока ждали лок, соседний поток мог построить пул
+      pool = _read_pool_cache(db, n_items)
       if pool is not None:
+          _pool_cache["n"] = n_items
+          _pool_cache["items"] = pool
           return pool
 
       pool = list(db.smembers("all_items"))
@@ -99,11 +123,13 @@ def _get_shuffled_pool(db: Redis) -> List[str]:
           db.set("shuffled_pool_n", str(n_items), ex=86400)
       except Exception as e:
           LOGGER.warning(f"Failed to cache shuffled pool: {e}")
+      _pool_cache["n"] = n_items
+      _pool_cache["items"] = pool
       return pool
 
 
 def _fallback_fill(db: Redis, seen: set, k: int) -> List[str]:
-  """Добираем k элементов: сначала популярные, потом из перемешанного пула."""
+  """Добор до k: популярные, затем перемешанный пул (без shuffle в горячем пути)."""
   result: List[str] = []
 
   for item_id in _get_popular(db):
@@ -113,7 +139,7 @@ def _fallback_fill(db: Redis, seen: set, k: int) -> List[str]:
           if len(result) >= k:
               return result
 
-  for item_id in _get_shuffled_pool(db):      # без smembers и shuffle в горячем пути
+  for item_id in _get_shuffled_pool(db):
       if item_id not in seen:
           result.append(item_id)
           seen.add(item_id)
@@ -122,21 +148,41 @@ def _fallback_fill(db: Redis, seen: set, k: int) -> List[str]:
   return result[:k]
 
 
+def _get_similar_fill(db: Redis, user_id: str, seen: set, k: int) -> List[str]:
+  """Похожие на лайки пользователя: likes:{user_id} → similar:{liked_item}."""
+  result: List[str] = []
+  if k <= 0:
+      return result
+  for liked in _get_json_list(db, f"likes:{user_id}"):
+      if liked in seen:
+          continue
+      result.append(liked)          # сам лайк тоже релевантен, если не просмотрен
+      seen.add(liked)
+      if len(result) >= k:
+          return result
+      for cand in _get_json_list(db, f"similar:{liked}"):
+          if cand not in seen:
+              result.append(cand)
+              seen.add(cand)
+              if len(result) >= k:
+                  return result
+  return result
+
+
 def get_recs_from_db(user_id: str, db: Redis) -> List[str]:
-  """Основная логика: кэш → фильтр watched → fallback."""
+  """Гибрид: персональный кэш → похожие на лайки → популярное → перемешанный пул."""
   watched = _get_watched(user_id, db)
 
   cached = _get_cached_recs(user_id, db)
-  filtered: List[str] = []
-  if cached:
-      filtered = [i for i in cached if i not in watched]
+  items = [i for i in (cached or []) if i not in watched][:PERSONAL_LIMIT]
 
-  items = filtered[:TOP_K]
+  seen = set(items) | watched
 
   if len(items) < TOP_K:
-      seen = set(items) | watched
-      extra = _fallback_fill(db, seen, TOP_K - len(items))
-      items.extend(extra)
+      items.extend(_get_similar_fill(db, user_id, seen, TOP_K - len(items)))
+
+  if len(items) < TOP_K:
+      items.extend(_fallback_fill(db, seen, TOP_K - len(items)))
 
   return items[:TOP_K]
 

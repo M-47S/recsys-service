@@ -30,6 +30,7 @@ from .config import (
 )
 from . import recs
 from .training import als, ranking
+from .training.exports import export_item_similarity, export_user_likes
 
 logging.basicConfig(
     level=logging.INFO,
@@ -272,27 +273,36 @@ def prepare_broker(queue: str = BASIC_QUEUE):
 # Training
 # ═══════════════════════════════════════════════════════
 
-def start_train():
-    t0 = time.time()
-    try:
-        LOGGER.info("### Training cycle start ###")
+def start_train() -> None:
+  t0 = time.time()
+  LOGGER.info("### Training cycle started ###")
 
-        als_result = als.train(PG_DB)
-        if not als_result:
-            LOGGER.warning("[train] ALS returned no result — skip ranker & recs")
-            return
+  try:
+      als_result = als.train(PG_DB)
+      if not als_result:
+          LOGGER.warning("[train] ALS returned no result — skip ranker & recs")
+          return
 
-        ranker_result = None
-        try:
-            ranker_result = ranking.train(PG_DB, als_result)
-        except Exception as e:
-            LOGGER.warning(f"[train] ranker failed: {e}. Using ALS-only recs.")
+      ranker_result = None
+      try:
+          ranker_result = ranking.train(PG_DB, als_result)
+      except Exception as e:
+          LOGGER.warning(f"[train] ranker failed: {e}. Using ALS-only recs.")
 
-        recs.generate_and_cache(PG_DB, REDIS_DB, als_result, ranker_result)
+      recs.generate_and_cache(PG_DB, REDIS_DB, als_result, ranker_result)
 
-        LOGGER.info(f"### Training cycle done in {time.time() - t0:.2f}s ###")
-    except Exception as e:
-        LOGGER.error(f"[train] cycle failed: {e}", exc_info=True)
+      # ── экспорт похожих товаров и лайков в Redis ──────────────────
+      try:
+          n_sim = export_item_similarity(als_result, REDIS_DB)
+          n_likes = export_user_likes(PG_DB, REDIS_DB)
+          LOGGER.info(f"[exports] similar:{n_sim} items, likes:{n_likes} users")
+      except Exception as e:
+          LOGGER.warning(f"[exports] failed: {e}")
+
+  except Exception as e:
+      LOGGER.exception(f"[train] training cycle failed: {e}")
+  finally:
+      LOGGER.info(f"### Training cycle done in {time.time() - t0:.2f}s ###")
 
 
 def main_loop():

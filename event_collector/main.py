@@ -40,7 +40,7 @@ event_app: FastAPI = FastAPI(lifespan=lifespan)
 event_app.include_router(interact_router)
 
 
-@event_app.get("/healthcheck")
+@event_app.api_route("/healthcheck", methods=["GET", "POST"])
 def healthcheck():
     return True
 

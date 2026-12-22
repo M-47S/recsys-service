@@ -20,12 +20,12 @@ from ..dependecies import get_qdrant, get_redis
 
 LOGGER = logging.getLogger(__name__)
 
-ROUTER: APIRouter = APIRouter(tags=["health"])
+ROUTER: APIRouter = APIRouter()
 
 
-@ROUTER.get("/healthcheck")
+@ROUTER.api_route("/healthcheck", methods=["GET", "POST"])
 def healthcheck():
-    return 200
+    return True
 
 
 def _recreate_collection(qdrant_db: QdrantClient, name: str) -> None:
@@ -97,4 +97,4 @@ def cleanup(
     # RabbitMQ
     _purge_rabbitmq()
 
-    return 200
+    return True

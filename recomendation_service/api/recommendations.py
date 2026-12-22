@@ -104,7 +104,7 @@ def get_recs_from_db(user_id: str, db: Redis) -> List[str]:
 
 
 @ROUTER.get("/{user_id}", response_model=RecsResponse)
-async def get_recommendations(
+def get_recommendations(
     user_id: str,
     db: Annotated[Redis, Depends(get_redis)],
 ) -> RecsResponse:

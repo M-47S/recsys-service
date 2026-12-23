@@ -17,22 +17,24 @@ from mlflow.tracking import MlflowClient
 from scipy.sparse import csr_matrix
 
 from ..config import (
-    ALS_DEFAULT_PARAMS,
-    ALS_EVAL_MAX_USERS,
-    ALS_HOLDOUT_FRAC,
-    ALS_N_TRIALS,
-    EXPS,
-    OPTUNA_ALS_STUDY_NAME,
-    OPTUNA_STORAGE,
-    OPTUNA_TIMEOUT_PER_TRIAL,
-    REGS,
-    mlflow_config,
+ALS_DEFAULT_PARAMS,
+ALS_EVAL_MAX_USERS,
+ALS_HOLDOUT_FRAC,
+ALS_N_TRIALS,
+EXPS,
+OPTUNA_ALS_STUDY_NAME,
+OPTUNA_STORAGE,
+OPTUNA_TIMEOUT_PER_TRIAL,
+REGS,
+mlflow_config,
 )
 
 LOGGER = logging.getLogger(__name__)
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 TOP_K_EVAL = 10
+
+MIN_EVENTS_FOR_VAL = 10
 
 
 # ═══════════════════════════════════════════════════════
@@ -72,7 +74,7 @@ def _ensure_optuna_storage() -> None:
 def _get_or_create_study() -> optuna.Study:
     _ensure_optuna_storage()
     return optuna.create_study(
-        study_name=OPTUNA_ALS_STUDY_NAME,
+        study_name=f"{OPTUNA_ALS_STUDY_NAME}_recall_v3",
         storage=OPTUNA_STORAGE,
         direction="maximize",
         load_if_exists=True,
@@ -81,10 +83,6 @@ def _get_or_create_study() -> optuna.Study:
 
 
 def _promote_model(client: MlflowClient, model_name: str, run_id: str) -> Optional[str]:
-    """
-    Находит последнюю версию модели, созданную из этого run, и переводит её в Staging.
-    Возвращает номер версии.
-    """
     try:
         versions = client.search_model_versions(f"name='{model_name}'")
         run_versions = [v for v in versions if v.run_id == run_id]
@@ -112,13 +110,6 @@ def _promote_model(client: MlflowClient, model_name: str, run_id: str) -> Option
 # ═══════════════════════════════════════════════════════
 
 def confidence_from_views(views: float, hill_k: float) -> float:
-    """
-    Hill / Michaelis-Menten: f(x) = x / (x + k).
-
-    Отображает [0, ∞) → [0, 1), медленнее насыщается чем tanh:
-        views=1  → 1/(1+k)
-        views=10 → 10/(10+k)
-    """
     if views <= 0 or hill_k <= 0:
         return 0.0
     return float(views) / (float(views) + float(hill_k))
@@ -135,7 +126,6 @@ def fetch_mart(pg) -> List[Tuple[str, str, float, int]]:
 
 
 def build_matrix(rows, hill_k: float):
-    """Строим разреженную матрицу users × items (только mean_action > 0)."""
     users = sorted({str(u) for u, _, _, _ in rows})
     items = sorted({str(i) for _, i, _, _ in rows})
     user_idx = {u: idx for idx, u in enumerate(users)}
@@ -164,10 +154,6 @@ def build_matrix(rows, hill_k: float):
 
 
 def _split_train_val(rows, holdout_frac: float):
-    """
-    Holdout по пользователям: у каждого пользователя с >=5 позитивами
-    откладываем holdout_frac позитивов в val.
-    """
     by_user: Dict[str, List[Tuple[str, float, int]]] = defaultdict(list)
     for u, i, m, v in rows:
         if float(m) > 0:
@@ -178,7 +164,7 @@ def _split_train_val(rows, holdout_frac: float):
 
     rng = np.random.RandomState(42)
     for u, items in by_user.items():
-        if len(items) < 5:
+        if len(items) < MIN_EVENTS_FOR_VAL:
             for i, m, v in items:
                 train_rows.append((u, i, m, v))
             continue
@@ -205,22 +191,21 @@ def _split_train_val(rows, holdout_frac: float):
 # Evaluation
 # ═══════════════════════════════════════════════════════
 
-def _evaluate_precision_at_k(
+def _evaluate_topk(
     model: AlternatingLeastSquares,
     items: List[str],
     user_idx: Dict[str, int],
     val_data: List[Tuple[str, Set[str], Set[str]]],
     k: int = TOP_K_EVAL,
-) -> float:
-    """Precision@k на holdout: для val-пользователей скорим все items, top-k."""
+) -> Tuple[float, float]:
     if not val_data:
-        return 0.0
+        return 0.0, 0.0
 
     item_to_idx = {i: idx for idx, i in enumerate(items)}
+    recalls: List[float] = []
     precisions: List[float] = []
-    val_limited = val_data[:ALS_EVAL_MAX_USERS]
 
-    for user_id, heldout, train_items in val_limited:
+    for user_id, heldout, train_items in val_data[:ALS_EVAL_MAX_USERS]:
         u_idx = user_idx.get(user_id)
         if u_idx is None:
             continue
@@ -234,11 +219,14 @@ def _evaluate_precision_at_k(
                 scores[ti_idx] = -np.inf
 
         top_k_idxs = np.argsort(-scores)[:k]
-        top_k_items = {items[i] for i in top_k_idxs}
-        hits = len(top_k_items & heldout)
+        top_items = {items[i] for i in top_k_idxs}
+        hits = len(top_items & heldout)
+        recalls.append(hits / max(1, len(heldout)))
         precisions.append(hits / k)
 
-    return float(np.mean(precisions)) if precisions else 0.0
+    recall = float(np.mean(recalls)) if recalls else 0.0
+    precision = float(np.mean(precisions)) if precisions else 0.0
+    return recall, precision
 
 
 # ═══════════════════════════════════════════════════════
@@ -246,20 +234,20 @@ def _evaluate_precision_at_k(
 # ═══════════════════════════════════════════════════════
 
 def _als_objective(
-    trial: optuna.Trial,
-    train_rows: List[Tuple[str, str, float, int]],
-    val_data: List[Tuple[str, Set[str], Set[str]]],
-    log_nested: bool = True,
+trial: optuna.Trial,
+train_rows: List[Tuple[str, str, float, int]],
+val_data: List[Tuple[str, Set[str], Set[str]]],
+log_nested: bool = True,
 ) -> float:
     # ── Сетка гиперпараметров для implicit.als ──────────
     params = {
         "factors": trial.suggest_int("factors", 32, 256, log=True),
-        "alpha": trial.suggest_float("alpha", 1.0, 100.0, log=True),
+        "alpha": trial.suggest_float("alpha", 1.0, 500.0, log=True),
         "regularization": trial.suggest_float("regularization", 1e-2, 10.0, log=True),
         "iterations": trial.suggest_int("iterations", 10, 20),
     }
     # ── Специфичный для моей confidence-функции ────────
-    hill_k = trial.suggest_float("hill_k", 0.5, 5.0)
+    hill_k = trial.suggest_float("hill_k", 0.1, 2.0)
 
     matrix, users, items, user_idx, _ = build_matrix(train_rows, hill_k)
     if matrix.nnz == 0:
@@ -277,13 +265,14 @@ def _als_objective(
     model.fit(matrix, show_progress=False)
     fit_time = time.time() - t0
 
-    precision = _evaluate_precision_at_k(model, items, user_idx, val_data, k=TOP_K_EVAL)
+    recall, precision = _evaluate_topk(model, items, user_idx, val_data, k=TOP_K_EVAL)
 
     if log_nested and mlflow.active_run() is not None:
         try:
             with mlflow.start_run(nested=True, run_name=f"als_trial_{trial.number}"):
                 mlflow.log_params({**params, "hill_k": hill_k})
                 mlflow.log_metrics({
+                    "val_recall_at_10": recall,
                     "val_precision_at_10": precision,
                     "fit_time_sec": fit_time,
                     "n_users": len(users),
@@ -293,7 +282,9 @@ def _als_objective(
         except Exception as e:
             LOGGER.warning(f"[als] Nested MLflow log failed: {e}")
 
-    return precision
+    trial.set_user_attr("val_precision_at_10", precision)
+
+    return recall
 
 
 # ═══════════════════════════════════════════════════════
@@ -410,14 +401,16 @@ def train(pg) -> Dict:
 
         best_params = dict(study.best_params)
         best_value = float(study.best_value)
+        best_prec = study.best_trial.user_attrs.get("val_precision_at_10")
         LOGGER.info(
-            f"[optuna] best precision@10={best_value:.4f} "
+            f"[optuna] best recall@10={best_value:.4f} "
             f"params={best_params} "
             f"({optuna_time:.1f}s, {ALS_N_TRIALS} trials)"
         )
+        LOGGER.info(f"[optuna] best trial precision@10={best_prec}")
 
         if run is not None:
-            mlflow.log_metric("optuna_best_val_precision_at_10", best_value)
+            mlflow.log_metric("optuna_best_val_recall_at_10", best_value)
             mlflow.log_metric("optuna_time_sec", optuna_time)
             mlflow.log_params({f"best_{k}": v for k, v in best_params.items()})
 

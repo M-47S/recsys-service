@@ -30,7 +30,6 @@ from .config import (
 )
 from . import recs
 from .training import als, ranking
-from .training.exports import export_item_similarity, export_user_likes
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,12 +46,7 @@ BROKER: Channel | None = None
 ACTION_MAP = {"like": 1, "dislike": -1}
 
 
-# ═══════════════════════════════════════════════════════
-# MLflow setup
-# ═══════════════════════════════════════════════════════
-
 def prepare_mlflow():
-    """Идемпотентно создаёт эксперименты и зарегистрированные модели."""
     try:
         mlflow.set_tracking_uri(mlflow_config["TRACKING_URI"])
         client = MlflowClient(tracking_uri=mlflow_config["TRACKING_URI"])
@@ -60,7 +54,6 @@ def prepare_mlflow():
         LOGGER.warning(f"[mlflow] setup failed: {e}")
         return
 
-    # ── Эксперименты ────────────────────────────────────
     for key, cfg in EXPS.items():
         try:
             exp = client.get_experiment_by_name(cfg["name"])
@@ -82,7 +75,6 @@ def prepare_mlflow():
         except Exception as e:
             LOGGER.warning(f"[mlflow] experiment error for '{cfg['name']}': {e}")
 
-    # ── Модельные реестры ───────────────────────────────
     for key, cfg in REGS.items():
         try:
             client.create_registered_model(
@@ -100,12 +92,7 @@ def prepare_mlflow():
             LOGGER.warning(f"[mlflow] registry error for '{cfg['name']}': {e}")
 
 
-# ═══════════════════════════════════════════════════════
-# PostgreSQL schema
-# ═══════════════════════════════════════════════════════
-
 def _ensure_pg_schema():
-    """Создаём таблицы actions/items и view mart (идемпотентно)."""
     with PG_DB.cursor() as cur:
         cur.execute(
             """
@@ -147,10 +134,6 @@ def _ensure_pg_schema():
     LOGGER.info("[pg] schema ensured (actions, items, mart view)")
 
 
-# ═══════════════════════════════════════════════════════
-# Connections
-# ═══════════════════════════════════════════════════════
-
 def init_db():
     global REDIS_DB, QDRANT_DB, PG_DB, BROKER
 
@@ -185,8 +168,8 @@ def init_db():
         ConnectionParameters(
             host=broker_config.host,
             port=broker_config.port,
-            heartbeat=0,                    
-            blocked_connection_timeout=30, 
+            heartbeat=0,
+            blocked_connection_timeout=30,
         )
     )
     BROKER = connection.channel()
@@ -213,12 +196,7 @@ def close_db():
     LOGGER.info("[close] all connections closed")
 
 
-# ═══════════════════════════════════════════════════════
-# RabbitMQ consumer
-# ═══════════════════════════════════════════════════════
-
 def _process_task(data: dict) -> None:
-    """Пишем пакет событий в actions: 'like' → 1, 'dislike' → -1."""
     user_id = data["user_id"]
     item_ids = data.get("item_ids", [])
     actions = data.get("actions", [])
@@ -269,40 +247,50 @@ def prepare_broker(queue: str = BASIC_QUEUE):
     LOGGER.info(f"[consumer] consuming from queue '{queue}'")
 
 
-# ═══════════════════════════════════════════════════════
-# Training
-# ═══════════════════════════════════════════════════════
-
 def start_train() -> None:
-  t0 = time.time()
-  LOGGER.info("### Training cycle started ###")
+    t0 = time.time()
+    LOGGER.info("### Training cycle started ###")
 
-  try:
-      als_result = als.train(PG_DB)
-      if not als_result:
-          LOGGER.warning("[train] ALS returned no result — skip ranker & recs")
-          return
+    try:
+        # 1. ВСЕГДА обновляем popular (для cold users, не зависит от ALS)
+        try:
+            recs._update_popular(PG_DB, REDIS_DB)
+        except Exception as e:
+            LOGGER.warning(f"[train] _update_popular failed: {e}")
 
-      ranker_result = None
-      try:
-          ranker_result = ranking.train(PG_DB, als_result)
-      except Exception as e:
-          LOGGER.warning(f"[train] ranker failed: {e}. Using ALS-only recs.")
+        # 2. Content-based для warm users (жанры, не требует ALS)
+        try:
+            recs.content_based_recs(PG_DB, REDIS_DB)
+        except Exception as e:
+            LOGGER.warning(f"[train] content_based_recs failed: {e}")
 
-      recs.generate_and_cache(PG_DB, REDIS_DB, als_result, ranker_result)
+        # 3. ALS + ranker (если достаточно данных)
+        als_result = als.train(PG_DB)
+        if not als_result:
+            LOGGER.warning("[train] ALS returned no result — skip ranker & ALS-recs")
+            return
 
-      # ── экспорт похожих товаров и лайков в Redis ──────────────────
-      try:
-          n_sim = export_item_similarity(als_result, REDIS_DB)
-          n_likes = export_user_likes(PG_DB, REDIS_DB)
-          LOGGER.info(f"[exports] similar:{n_sim} items, likes:{n_likes} users")
-      except Exception as e:
-          LOGGER.warning(f"[exports] failed: {e}")
+        ranker_result = None
+        try:
+            ranker_result = ranking.train(PG_DB, als_result)
+        except Exception as e:
+            LOGGER.warning(f"[train] ranker failed: {e}. Using ALS-only recs.")
 
-  except Exception as e:
-      LOGGER.exception(f"[train] training cycle failed: {e}")
-  finally:
-      LOGGER.info(f"### Training cycle done in {time.time() - t0:.2f}s ###")
+        recs.generate_and_cache(PG_DB, REDIS_DB, als_result, ranker_result)
+
+        # 4. Экспорты (опционально)
+        try:
+            from .training.exports import export_item_similarity, export_user_likes
+            n_sim = export_item_similarity(als_result, REDIS_DB)
+            n_likes = export_user_likes(PG_DB, REDIS_DB)
+            LOGGER.info(f"[exports] similar:{n_sim} items, likes:{n_likes} users")
+        except Exception as e:
+            LOGGER.warning(f"[exports] failed: {e}")
+
+    except Exception as e:
+        LOGGER.exception(f"[train] training cycle failed: {e}")
+    finally:
+        LOGGER.info(f"### Training cycle done in {time.time() - t0:.2f}s ###")
 
 
 def main_loop():
@@ -311,7 +299,6 @@ def main_loop():
 
     while True:
         try:
-            # Неблокирующее чтение сообщений (до 1 сек за раз)
             BROKER.connection.process_data_events(time_limit=1)
         except KeyboardInterrupt:
             LOGGER.info("[loop] interrupted by user")
@@ -331,15 +318,10 @@ def main_loop():
             time.sleep(1)
             continue
 
-        # Проверка расписания обучения
         if time.time() - last_train >= TRAIN_INTERVAL:
             start_train()
             last_train = time.time()
 
-
-# ═══════════════════════════════════════════════════════
-# Entry point
-# ═══════════════════════════════════════════════════════
 
 if __name__ == "__main__":
     prepare_mlflow()

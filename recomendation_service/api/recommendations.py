@@ -17,13 +17,14 @@ LOGGER = logging.getLogger(__name__)
 
 ROUTER: APIRouter = APIRouter(prefix="/recs", tags=["recs", "recommendations"])
 
-# сколько слотов отдаём персональной части — остальное добирается
-# из похожих/популярного/пула, чтобы не душить Coverage
 PERSONAL_LIMIT = 6
 
-# один uvicorn-воркер → lock достаточен: только один поток строит пул
+SIMILAR_LIMIT = 6
+
+POOL_SLOTS = 2
+
 _POOL_LOCK = threading.Lock()
-# кэш распарсенного пула в RAM: n = scard all_items, items = список
+
 _pool_cache: dict = {"n": None, "items": None}
 
 
@@ -149,40 +150,54 @@ def _fallback_fill(db: Redis, seen: set, k: int) -> List[str]:
 
 
 def _get_similar_fill(db: Redis, user_id: str, seen: set, k: int) -> List[str]:
-  """Похожие на лайки пользователя: likes:{user_id} → similar:{liked_item}."""
-  result: List[str] = []
-  if k <= 0:
-      return result
-  for liked in _get_json_list(db, f"likes:{user_id}"):
-      if liked in seen:
-          continue
-      result.append(liked)          # сам лайк тоже релевантен, если не просмотрен
-      seen.add(liked)
-      if len(result) >= k:
-          return result
-      for cand in _get_json_list(db, f"similar:{liked}"):
-          if cand not in seen:
-              result.append(cand)
-              seen.add(cand)
-              if len(result) >= k:
-                  return result
-  return result
+    result: List[str] = []
+    if k <= 0:
+        return result
+    for liked in _get_json_list(db, f"likes:{user_id}"):
+        if liked not in seen:
+            result.append(liked)
+            seen.add(liked)
+            if len(result) >= k:
+                return result
+        for cand in _get_json_list(db, f"similar:{liked}"):
+            if cand not in seen:
+                result.append(cand)
+                seen.add(cand)
+                if len(result) >= k:
+                    return result
+    return result
+
 
 
 def get_recs_from_db(user_id: str, db: Redis) -> List[str]:
-  """Гибрид: персональный кэш → похожие на лайки → популярное → перемешанный пул."""
+  """Гибрид: персональный кэш → похожие на лайки → популярное → пул."""
   watched = _get_watched(user_id, db)
+  seen = set(watched)
+  items: List[str] = []
 
-  cached = _get_cached_recs(user_id, db)
-  items = [i for i in (cached or []) if i not in watched][:PERSONAL_LIMIT]
+  # 1) персональный кэш ALS+ранкер — в голову (рекордная конфигурация)
+  cached = [i for i in (_get_cached_recs(user_id, db) or []) if i not in seen]
+  for it in cached:
+      if len(items) >= TOP_K - POOL_SLOTS:
+          break
+      items.append(it)
+      seen.add(it)
 
-  seen = set(items) | watched
+  # 2) похожие на лайки — без самого лайкнутого товара
+  if len(items) < TOP_K - POOL_SLOTS:
+      items.extend(_get_similar_fill(db, user_id, seen, TOP_K - POOL_SLOTS - len(items)))
 
-  if len(items) < TOP_K:
-      items.extend(_get_similar_fill(db, user_id, seen, TOP_K - len(items)))
+  # 3) популярное — если персональной части не хватило
+  if len(items) < TOP_K - POOL_SLOTS:
+      items.extend(_fallback_fill(db, seen, TOP_K - POOL_SLOTS - len(items)))
 
-  if len(items) < TOP_K:
-      items.extend(_fallback_fill(db, seen, TOP_K - len(items)))
+  # 4) POOL_SLOTS случайных слотов из пула — у каждого пользователя свои
+  pool = _get_shuffled_pool(db)
+  if POOL_SLOTS > 0 and len(pool) > POOL_SLOTS:
+      fresh = [p for p in pool if p not in seen]
+      if fresh:
+          pool_items = random.sample(fresh, min(POOL_SLOTS, len(fresh)))
+          items = items[: TOP_K - len(pool_items)] + pool_items
 
   return items[:TOP_K]
 

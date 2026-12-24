@@ -1,0 +1,268 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: recsys_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
+      POSTGRES_DB: ${PG_DATABASE:-recsys}
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh postgres 2>&1 | tee -a /projectDocker/logs/postgres/postgres.log"]
+    volumes:
+      - ./projectHost/data/postgres:/var/lib/postgresql/data
+      - ./projectHost/logs:/projectDocker/logs
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    networks:
+      - recsys_pg
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres} -d ${PG_DATABASE:-recsys}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    image: redis:7-alpine
+    container_name: recsys_redis
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh redis-server --appendonly yes 2>&1 | tee -a /projectDocker/logs/redis/redis.log"]
+    volumes:
+      - ./projectHost/data/redis:/data
+      - ./projectHost/logs:/projectDocker/logs
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - recsys_redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    container_name: recsys_qdrant
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "./entrypoint.sh 2>&1 | tee -a /projectDocker/logs/qdrant/qdrant.log"]
+    volumes:
+      - ./projectHost/data/qdrant:/qdrant/storage
+      - ./projectHost/logs:/projectDocker/logs
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    networks:
+      - recsys_qdrant
+    healthcheck:
+      test: ["CMD", "bash", "-c", ":> /dev/tcp/localhost/6333"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: recsys_rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${BROKER_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${BROKER_PASSWORD:-guest}
+    entrypoint: ["sh", "-c", "docker-entrypoint.sh rabbitmq-server 2>&1 | tee -a /projectDocker/logs/rabbitmq/rabbitmq.log"]
+    volumes:
+      - ./projectHost/data/rabbitmq:/var/lib/rabbitmq
+      - ./projectHost/logs:/projectDocker/logs
+    ports:
+      - "${BROKER_PORT:-5672}:5672"
+      - "${BROKER_MGMT_PORT:-15672}:15672"
+    networks:
+      - recsys_rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 5672 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.9.2
+    container_name: recsys_mlflow
+    restart: unless-stopped
+    entrypoint: ["sh", "-c", "mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts --serve-artifacts 2>&1 | tee -a /projectDocker/logs/mlflow/mlflow.log"]
+    volumes:
+      - ./projectHost/mlflow:/mlflow
+      - ./projectHost/logs:/projectDocker/logs
+    ports:
+      - "${MLFLOW_UI_PORT:-5002}:5000"
+    networks:
+      - recsys_mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  event_collector:
+    image: m47s/event_collector:1.6
+    container_name: recsys_event_collector
+    restart: unless-stopped
+    environment:
+      EVENT_HOST: 0.0.0.0
+      EVENT_PORT: ${EVENT_PORT:-5000}
+      BROKER_HOST: rabbitmq
+      BROKER_PORT: 5672
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - recsys_rabbitmq
+    ports:
+      - "${EVENT_PORT:-5000}:${EVENT_PORT:-5000}"
+    volumes:
+      - ./projectHost/logs:/projectDocker/logs
+    command: >
+      bash -c "set -o pipefail;
+               exec python -m event_collector.main
+               2>&1 | tee -a /projectDocker/logs/event_collector/event_collector.log"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  recommendation_service:
+    image: m47s/recommendation_service:1.10
+    container_name: recsys_recommendation_service
+    restart: unless-stopped
+    environment:
+      RECS_HOST: 0.0.0.0
+      RECS_PORT: ${RECS_PORT:-5001}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PG_DATABASE: ${PG_DATABASE:-recsys}
+      BROKER_HOST: rabbitmq
+      BROKER_PORT: 5672
+      BROKER_USER: ${BROKER_USER:-guest}
+      BROKER_PASSWORD: ${BROKER_PASSWORD:-guest}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - recsys_pg
+      - recsys_redis
+      - recsys_qdrant
+      - recsys_rabbitmq
+    ports:
+      - "${RECS_PORT:-5001}:${RECS_PORT:-5001}"
+    volumes:
+      - ./projectHost/logs:/projectDocker/logs
+    command: >
+      bash -c "set -o pipefail;
+               exec python -m recomendation_service.main
+               2>&1 | tee -a /projectDocker/logs/recomendation_service/recomendation_service.log"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  regular_pipeline:
+    image: m47s/regular_pipeline:1.10
+    container_name: recsys_regular_pipeline
+    restart: unless-stopped
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: 6333
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PG_DATABASE: ${PG_DATABASE:-recsys}
+      BROKER_HOST: rabbitmq
+      BROKER_PORT: 5672
+      BROKER_USER: ${BROKER_USER:-guest}
+      BROKER_PASSWORD: ${BROKER_PASSWORD:-guest}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_USER: ${MLFLOW_USER:-default}
+      OPTUNA_STORAGE: sqlite:////projectDocker/optuna/optuna.db
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    networks:
+      - recsys_pg
+      - recsys_redis
+      - recsys_qdrant
+      - recsys_rabbitmq
+      - recsys_mlflow
+    volumes:
+      - ./projectHost/optuna:/projectDocker/optuna
+      - ./projectHost/logs:/projectDocker/logs
+    command: >
+      bash -c "set -o pipefail;
+               exec python -m regular_pipeline.main
+               2>&1 | tee -a /projectDocker/logs/regular_pipeline/regular_pipeline.log"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  recsys_pg:
+    driver: bridge
+  recsys_redis:
+    driver: bridge
+  recsys_qdrant:
+    driver: bridge
+  recsys_rabbitmq:
+    driver: bridge
+  recsys_mlflow:
+    driver: bridge

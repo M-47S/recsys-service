@@ -1,0 +1,6 @@
+yc_cloud_id  = "your-cloud-id"
+yc_folder_id = "your-folder-id"
+yc_zone      = "ru-central1-a"
+yc_token     = "your-token"
+ssh_public_key = "ssh-ed25519 AAAA... your-key"
+personal_ip = "127.0.0.1"

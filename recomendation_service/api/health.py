@@ -20,12 +20,12 @@ from ..dependecies import get_qdrant, get_redis
 
 LOGGER = logging.getLogger(__name__)
 
-ROUTER: APIRouter = APIRouter(tags=["health"])
+ROUTER: APIRouter = APIRouter()
 
 
-@ROUTER.get("/healthcheck")
+@ROUTER.api_route("/healthcheck", methods=["GET", "POST"])
 def healthcheck():
-    return {"status": "ok"}
+    return True
 
 
 def _recreate_collection(qdrant_db: QdrantClient, name: str) -> None:
@@ -55,7 +55,7 @@ def _purge_rabbitmq() -> None:
         LOGGER.warning(f"Failed to purge RabbitMQ queue: {e}")
 
 
-@ROUTER.post("/cleanup")
+@ROUTER.api_route("/cleanup", methods=["GET", "POST"])
 def cleanup(
     request: Request,
     redis_db: Annotated[Redis, Depends(get_redis)],
@@ -82,14 +82,19 @@ def cleanup(
     try:
         pg = request.app.state.pg_conn
         with pg.cursor() as cur:
+            cur.execute("SET lock_timeout = '3s'")
             cur.execute("TRUNCATE actions RESTART IDENTITY")
             cur.execute("TRUNCATE items")
         pg.commit()
         LOGGER.info("PostgreSQL tables truncated (actions, items)")
     except Exception as e:
         LOGGER.warning(f"PostgreSQL truncate failed: {e}")
+        try:
+            pg.rollback()
+        except Exception:
+            pass
 
     # RabbitMQ
     _purge_rabbitmq()
 
-    return {"status": "cleaned"}
+    return True

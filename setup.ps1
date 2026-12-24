@@ -94,9 +94,9 @@ try {
     )
 
     $appImages = @(
-        @{ Name = 'm47s/event_collector:1.2';        Build = 'cd event_collector; docker build -t m47s/event_collector:1.2 .; cd ..' },
-        @{ Name = 'm47s/recommendation_service:1.3'; Build = 'cd recomendation_service; docker build -t m47s/recommendation_service:1.3 .; cd ..' },
-        @{ Name = 'm47s/regular_pipeline:1.4';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.4 .; cd ..' }
+        @{ Name = 'm47s/event_collector:1.6';        Build = 'cd event_collector; docker build -t m47s/event_collector:1.6 .; cd ..' },
+        @{ Name = 'm47s/recommendation_service:1.10'; Build = 'cd recomendation_service; docker build -t m47s/recommendation_service:1.10 .; cd ..' },
+        @{ Name = 'm47s/regular_pipeline:1.10';       Build = 'cd regular_pipeline; docker build -t m47s/regular_pipeline:1.10 .; cd ..' }
     )
 
     Log-Info ""

@@ -98,9 +98,9 @@ INFRA_IMAGES=(
 )
 
 APP_IMAGES=(
-    "m47s/event_collector:1.2"
-    "m47s/recommendation_service:1.3"
-    "m47s/regular_pipeline:1.4"
+    "m47s/event_collector:1.6"
+    "m47s/recommendation_service:1.10"
+    "m47s/regular_pipeline:1.10"
 )
 
 info ""
@@ -133,13 +133,13 @@ for img in "${APP_IMAGES[@]}"; do
         else
             error "  [MISSING] ${img}"
             case "${img}" in
-                m47s/event_collector:1.2)
+                m47s/event_collector:1.6)
                     error "    build: cd event_collector && docker build -t ${img} . && cd .."
                     ;;
-                m47s/recommendation_service:1.3)
+                m47s/recommendation_service:1.10)
                     error "    build: cd recomendation_service && docker build -t ${img} . && cd .."
                     ;;
-                m47s/regular_pipeline:1.4)
+                m47s/regular_pipeline:1.10)
                     error "    build: cd regular_pipeline && docker build -t ${img} . && cd .."
                     ;;
             esac

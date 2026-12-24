@@ -1,0 +1,48 @@
+# Python caches
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing / linters
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Build context
+Dockerfile
+.dockerignore
+
+# Configs / secrets / logs
+*.log
+.env
+.env.*
+
+# Артефакты MLflow / Optuna — живут на хосте (монтируются в compose),
+# в образ их копировать незачем (и они не должны там валяться)
+mlflow/
+optuna/

@@ -31,9 +31,14 @@ ENV/
 # ─── Environment variables / secrets ──────────────────────
 .env
 .env.*
-!.env.example
+!.env.template
 *.pem
 *.key
+*ssh*
+**/*.tfstate*
+**/.terraform*
+**/*.tfvars
+!**/template.tfvars
 
 # ─── Jupyter / notebooks ──────────────────────────────────
 .ipynb_checkpoints/
@@ -113,6 +118,5 @@ coverage.xml
 Thumbs.db
 desktop.ini
 
-# ─── Docker (если будете собирать локально) ───────────────
-# docker-compose.override.yml
-# .docker/
+template/
+projectHost/
